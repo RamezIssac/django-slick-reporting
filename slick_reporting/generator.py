@@ -612,6 +612,7 @@ class ReportGenerator(ReportGeneratorAPI):
         return data
 
     def get_report_data(self):
+        sentinel_unobserved = "sentinel"
         main_queryset = self.main_queryset[: self.limit_records] if self.limit_records else self.main_queryset
 
         all_columns = (
