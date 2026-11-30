@@ -1,9 +1,10 @@
 name: Mutation testing
 
+# Mutation testing and coverage of the slick_reporting lines a PR changed; report only (see CONTRIBUTING.md).
+# pr-comment.yml posts mutants/comment.md on the PR.
 on:
   pull_request:
     branches: [ "develop", "master" ]
-    paths: [ "slick_reporting/**.py" ]
 
 jobs:
   mutation:
@@ -11,37 +12,30 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      BASE: origin/${{ github.base_ref }}
 
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - uses: actions/cache@v4
-        with:
-          path: .mutmut-cache
-          key: mutmut-${{ github.event.pull_request.number }}-${{ github.sha }}
-          restore-keys: mutmut-${{ github.event.pull_request.number }}-
-
       - name: Install dependencies
-        run: pip install -r tests/requirements.txt "mutmut[patch]==2.5.1"
+        run: pip install -r tests/requirements-mutation.txt
 
-      # Report only: --CI exits 0 with survivors and 1 on mutmut's own errors.
+      # Exits 0 whatever survives; writes the job summary and mutants/comment.md.
       - name: Mutate the lines this PR changed
-        run: |
-          git diff -U0 HEAD^1 HEAD -- 'slick_reporting/*.py' > pr.patch
-          mutmut run --use-patch-file pr.patch --CI --no-progress
-          python scripts/mutation_report.py pr.patch > comment.md
-          cat comment.md >> "$GITHUB_STEP_SUMMARY"
+        run: python scripts/mutate_changed.py "$BASE"
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
-      # pr-comment.yml posts comment.md on the PR.
       - uses: actions/upload-artifact@v4
         with:
           name: pr-comment
-          path: comment.md
+          path: mutants/comment.md
           retention-days: 1

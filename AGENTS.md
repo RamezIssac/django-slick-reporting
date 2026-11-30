@@ -65,7 +65,6 @@ Tests live in `tests/` with settings in `tests/settings.py` (SQLite, no migratio
 
 - LLM assistant tests live in `tests/llm_tests.py`; `tests/test_llm.py` re-exports them because the default `test*.py` discovery pattern does not match `llm_tests.py` — extend `llm_tests.py`, keep the shim.
 - `demo_proj/` is a separate runnable demo app with its own tests: `cd demo_proj && python manage.py test demo_app`. Its settings load `<demo_proj>/.env` via python-dotenv (`override=False`, so exported env vars win; `DJANGO_DOTENV_PATH` overrides the location).
-- View tests (e.g. `tests.tests.TestView`) can 302-redirect when run standalone because `DEBUG=False` makes the default `REPORT_VIEW_ACCESS_FUNCTION` demand a superuser; validate with the full `python runtests.py`, not single-test runs.
 
 ## LLM assistant
 

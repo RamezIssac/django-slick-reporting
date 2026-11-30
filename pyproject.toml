@@ -8,3 +8,18 @@ line-length = 120
 
 [tool.ruff]
 line-length = 120
+
+[tool.pytest.ini_options]
+# The suite mutmut runs (scripts/mutate_changed.py); `python runtests.py` stays the main entry point.
+DJANGO_SETTINGS_MODULE = "tests.settings"
+python_files = ["tests.py", "test_*.py"]
+testpaths = ["tests"]  # not mutants/, the copy mutmut runs in
+pythonpath = ["."]
+
+# scripts/mutate_changed.py: mutation testing of a PR's changed lines (see CONTRIBUTING.md)
+[tool.mutmut]
+source_paths = ["slick_reporting"]
+mutate_only_covered_lines = true
+# Fresh process per test run: tests register report fields in the process-wide field_registry.
+process_isolation = "forkserver"
+pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]

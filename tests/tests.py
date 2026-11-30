@@ -1,6 +1,5 @@
 import datetime
 from unittest import skip
-from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db.models import Count, Q, Sum
@@ -432,14 +431,14 @@ class ReportTest(BaseTestData, TestCase):
         )
         data = report_generator.get_report_data()
 
-        with patch("slick_reporting.helpers.user_test_function", return_value=True):
-            response = self.client.get(
-                reverse("report-to-field-set"),
-                data={
-                    "client_id": [self.client2.name, self.client1.name],
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
+        self.client.force_login(self.user)
+        response = self.client.get(
+            reverse("report-to-field-set"),
+            data={
+                "client_id": [self.client2.name, self.client1.name],
+            },
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
         self.assertEqual(response.status_code, 200)
 
         response.json()
@@ -481,6 +480,10 @@ class ReportTest(BaseTestData, TestCase):
 
 
 class TestView(BaseTestData, TestCase):
+    def setUp(self):
+        """Log in as a superuser: the default access function needs one when DEBUG is False."""
+        self.client.force_login(self.user)
+
     def test_view(self):
         response = self.client.get(
             reverse("report1"),
