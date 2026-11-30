@@ -23,3 +23,8 @@ mutate_only_covered_lines = true
 # Fresh process per test run: tests register report fields in the process-wide field_registry.
 process_isolation = "forkserver"
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]
+
+[tool.deptry.per_rule_ignores]
+# toon_format is the optional ``toon`` extra in setup.cfg (deptry reads requirements.txt), imported lazily
+DEP001 = ["toon_format"]
+DEP003 = ["toon_format"]
