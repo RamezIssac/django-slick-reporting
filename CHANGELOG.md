@@ -26,6 +26,19 @@ All notable changes to this project will be documented in this file.
 - **The wheel no longer installs a top-level ``tests`` package.** ``setup.cfg`` now excludes ``tests``
   and ``demo_proj`` from ``packages``, and ``slick_reporting.llm.evaluator`` looks up its fixture
   models through the app registry and no longer imports ``tests.models``.
+- **``ReportGenerator.field_registry_class`` is now used**: string columns in ``columns``,
+  ``time_series_columns`` and ``crosstab_columns`` resolve through it. Before, the attribute was
+  documented but every lookup went to the global ``field_registry``.
+
+### Deprecated
+
+- **``ReportGenerator(show_empty_records=...)``** has had no effect and now emits a
+  ``DeprecationWarning``. The argument will be removed in the next release.
+
+### Removed
+
+- ``slick_reporting.helpers.get_calculation_annotation`` (unused) and the unused ``ReportGenerator``
+  attributes ``_prepared_results`` and ``existing_dependencies``.
 
 
 ## [1.5.1] - 2026-11-18
