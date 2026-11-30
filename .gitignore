@@ -134,3 +134,6 @@ proofs/
 
 # mutmut results cache
 .mutmut-cache
+
+# mutmut 3 working copy and report (scripts/mutate_changed.py)
+mutants/

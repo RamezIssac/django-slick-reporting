@@ -1,0 +1,4 @@
+# scripts/mutate_changed.py (Python 3.10+): mutmut 3 runs the suite through pytest.
+-r requirements.txt
+mutmut==3.8.1
+pytest-django==4.14.0
