@@ -107,7 +107,12 @@ for path in changed:
 # mutmut mutates only "covered" lines when mutate_only_covered_lines is set; the changed lines stand in for coverage.
 mutated_lines = {str((Path("mutants") / path).absolute()): lines for path, lines in changed.items()}
 mutmut_cli.gather_coverage = lambda runner, files: CoverageInfo(covered_lines=mutated_lines)
-mutmut_cli.cli(["run"], standalone_mode=False)
+# mutmut exits 1 when no test reaches any mutant, zero mutants included; the count below decides.
+try:
+    mutmut_cli.cli(["run"], standalone_mode=False)
+    run_exit = None
+except SystemExit as error:
+    run_exit = error
 
 
 def excerpt(old, new, context=16):
@@ -148,16 +153,26 @@ total = sum(counts.values())
 survived = counts["survived"] + counts["no tests"]
 killed, timeout = counts["killed"], counts["timeout"]
 n_lines = sum(map(len, changed.values()))
+coverage_line = f"Coverage of the changed executable lines: **{coverage_cell}**."
+if not total:
+    report(
+        [
+            "## Mutation testing: changed lines",
+            "",
+            f"No mutants generated on the {n_lines} changed lines. {coverage_line}",
+        ]
+    )
+    sys.exit(0)
+if run_exit and run_exit.code:
+    raise run_exit
 if survived:
     headline = f"**{survived} of {total} mutants survived** on the {n_lines} changed lines."
-elif total:
-    headline = f"**All {total} mutants killed** on the {n_lines} changed lines."
 else:
-    headline = f"No mutants generated on the {n_lines} changed lines."
+    headline = f"**All {total} mutants killed** on the {n_lines} changed lines."
 out = [
     "## Mutation testing: changed lines",
     "",
-    f"{headline} Coverage of the changed executable lines: **{coverage_cell}**.",
+    f"{headline} {coverage_line}",
     "",
     "| Mutants | Killed | Survived | Timeout | Other | Changed-lines coverage |",
     "|---:|---:|---:|---:|---:|---:|",
