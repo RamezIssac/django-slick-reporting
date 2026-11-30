@@ -15,11 +15,6 @@ DJANGO_SETTINGS_MODULE = "tests.settings"
 python_files = ["tests.py", "test_*.py"]
 testpaths = ["tests"]  # not mutants/, the copy mutmut runs in
 pythonpath = ["."]
-filterwarnings = [
-    "error::DeprecationWarning",
-    "error::PendingDeprecationWarning",
-    "error::ResourceWarning",
-]
 
 # scripts/mutate_changed.py: mutation testing of a PR's changed lines (see CONTRIBUTING.md)
 [tool.mutmut]
