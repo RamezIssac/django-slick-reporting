@@ -6,8 +6,9 @@ Pull requests to `develop` or `master` run `.github/workflows/mutation.yml`. It 
 [mutmut](https://github.com/boxed/mutmut) (pinned in `tests/requirements-mutation.txt`) on the `slick_reporting/`
 lines the PR changed and measures their coverage (the suite under coverage.py, through pytest-django). It posts the
 mutant counts, the changed-lines coverage, up to 40 survivors (`file:line`, original and mutant) and the changed lines
-no test runs to the job summary and a PR comment. A PR that changes no `slick_reporting/*.py` gets a "nothing to mutate" report. It reports only: survivors and
-uncovered lines do not fail the PR.
+no test runs to the job summary and a PR comment. A PR that changes no `slick_reporting/*.py` gets a "nothing to
+mutate" report, and a change that yields no mutants (a docstring edit) gets a one-line "no mutants" report. It reports
+only: survivors and uncovered lines do not fail the PR.
 
 Run the same check locally from the repository root (Python 3.10+):
 
