@@ -215,7 +215,7 @@ class SavedWidgetView(LoginRequiredMixin, RequireDashboardEditMixin, View):
         except (json.JSONDecodeError, ValueError):
             return JsonResponse({"status": "error", "message": "Invalid JSON"}, status=400)
 
-        if data.get("action", "save") == "delete":
+        if data.get("action") == "delete":
             return self.delete_widget(user_widget(request, data.get("id")))
 
         report_url_name = (data.get("report_url_name") or "").strip()

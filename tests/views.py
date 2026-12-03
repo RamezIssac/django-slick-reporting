@@ -1,3 +1,4 @@
+from django.http import HttpResponse
 from slick_reporting.views import ReportView, ListReportView
 from slick_reporting.fields import ComputationField, TotalReportField
 from django.db.models import Sum, Count
@@ -118,6 +119,21 @@ class MonthlyProductSalesWQS(ReportView):
     columns = ["slug", "name"]
     time_series_pattern = "monthly"
     time_series_columns = [TotalReportField, "__balance__"]
+
+
+def plain_view(request):
+    """A function view, which the dashboard report registry skips."""
+    return HttpResponse("")
+
+
+class BuilderHookReport(ProductClientSalesMatrix):
+    """A report whose FK hook drops product and adds the client FK again under an internal name."""
+
+    @staticmethod
+    def fkeys_filter_func_hook(fkeys):
+        """Drop ``product_id``; add ``owner_id``, a name the widget builder strips."""
+        fkeys = {name: field for name, field in fkeys.items() if name != "product_id"}
+        return {**fkeys, "owner_id": fkeys["client_id"]}
 
 
 class MonthlyProductSalesFilteredQS(MonthlyProductSalesWQS):

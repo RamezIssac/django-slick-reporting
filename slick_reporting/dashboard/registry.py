@@ -21,7 +21,7 @@ class DashboardReportRegistry:
         results = []
         for pattern in patterns:
             if isinstance(pattern, URLResolver):
-                full_namespace = ":".join(filter(None, [namespace, pattern.namespace])) or None
+                full_namespace = ":".join(filter(None, [namespace, pattern.namespace]))
                 results.extend(self._walk_patterns(pattern.url_patterns, full_namespace))
             elif isinstance(pattern, URLPattern) and pattern.name:
                 results.extend(self._report_entry(pattern, namespace))
