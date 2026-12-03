@@ -473,14 +473,16 @@ class ReportViewBase(ReportGeneratorAPI, UserPassesTestMixin, FormView):
 
     @classmethod
     def run(cls, request, params=None, check_access=True, max_rows=None, **initkwargs):
-        """
-        Run the report without rendering and return its full response (as ``get_report_results()``).
+        """Run the report without rendering and return its full response, as ``get_report_results()`` does.
 
-        ``params`` maps form field names (and ``extra_params`` names) to JSON values; omitted fields take their
-        initial value computed at call time, and a date-only ``end_date`` on a DateTimeField covers its whole day.
-        Unknown or invalid params raise ``ValidationError`` keyed by parameter, a failed ``test_func()``
-        ``PermissionDenied``; keep ``check_access=True`` when exposing reports to users.
-        ``max_rows`` lets a list report build only that many rows, with its row count and totals from the database.
+        Args:
+            params: form field names (and ``extra_params`` names) mapped to JSON values; omitted fields take their
+                initial value computed at call time, and a date-only ``end_date`` on a DateTimeField covers its day.
+            check_access: raise ``PermissionDenied`` when ``test_func()`` fails; keep it True when exposing reports.
+            max_rows: build at most that many rows of a list report, with its row count and totals from the database.
+
+        Raises:
+            ValidationError: unknown or invalid params, keyed by parameter.
         """
         params = dict(params or {})
         headless_request = copy.copy(request)

@@ -457,24 +457,10 @@ class TestListViewGenerator(BaseTestData, TestCase):
 
 
 class NumberFormatTests(BaseTestData, TestCase):
-    """
-    Tests for the number_format feature.
+    """``get_columns_data()`` attaches a ``number_format`` to every number column, for display only.
+    A field's ``number_format`` overrides the keys it names of ``SLICK_REPORTING_SETTINGS["NUMBER_FORMAT"]``."""
 
-    The feature adds display-only number formatting to datatable columns.
-    Raw numeric values are kept in the JSON response so DataTables sorting
-    and footer summation continue to work; formatting is applied by a JS
-    render callback driven by a ``number_format`` dict that ``get_columns_data()``
-    attaches to every ``type="number"`` column.
-
-    Global default lives in ``SLICK_REPORTING_SETTINGS["NUMBER_FORMAT"]``.
-    Per-field overrides are set via ``ComputationField.create(..., number_format={})``;
-    they are merged with (not replace) the global, so only the specified keys change.
-    """
-
-    # Both fields are created at class level so each test re-uses the same objects.
-    # ``field_plain`` has no override → resolved format equals the global default.
-    # ``field_overridden`` sets decimal_places=0 → that key overrides the global,
-    #   all other keys (use_locale, thousands_separator) are still inherited.
+    # field_plain uses the global format; field_overridden overrides decimal_places only.
     field_plain = ComputationField.create(Sum, "value", name="nf_plain")
     field_overridden = ComputationField.create(Sum, "value", name="nf_overridden", number_format={"decimal_places": 0})
 
@@ -488,12 +474,7 @@ class NumberFormatTests(BaseTestData, TestCase):
         )
 
     def _assert_fully_resolved_format(self, cols_data):
-        """
-        Assert that every type='number' column in cols_data carries a fully-resolved
-        number_format dict — i.e. all three keys are present after global/field merge.
-
-        Expected shape: {"decimal_places": int, "use_locale": bool, "thousands_separator": str}
-        """
+        """Assert every number column in ``cols_data`` has a number_format holding all three keys."""
         numeric = [c for c in cols_data if c.get("type") == "number"]
         self.assertTrue(numeric, "No numeric columns found in columns_data")
         for col in numeric:
@@ -506,13 +487,7 @@ class NumberFormatTests(BaseTestData, TestCase):
     # --- ComputationField ---
 
     def test_create_number_format(self):
-        """
-        ComputationField.create() stores number_format on the generated class.
-
-        - When number_format is passed, it is stored verbatim on the class attribute.
-        - When omitted, the attribute is None (signals "use global default").
-        - The default type is "number", which is what the JS render gate checks.
-        """
+        """``ComputationField.create()`` stores ``number_format`` as given, None when omitted."""
         with self.subTest("stored when given"):
             # field_overridden was created with number_format={"decimal_places": 0}
             self.assertEqual(self.field_overridden.number_format, {"decimal_places": 0})
@@ -526,17 +501,7 @@ class NumberFormatTests(BaseTestData, TestCase):
     # --- regular group-by ---
 
     def test_group_by_columns_data(self):
-        """
-        get_columns_data() emits number_format on numeric columns only, with correct merge.
-
-        Expected for field_plain (no override):
-            {"decimal_places": 2, "use_locale": True, "thousands_separator": ","}  ← global default
-
-        Expected for field_overridden (decimal_places=0):
-            {"decimal_places": 0, "use_locale": True, "thousands_separator": ","}  ← merged
-
-        The "name" text column must NOT receive a number_format key.
-        """
+        """Group-by number columns get the merged ``number_format``; the text column gets none."""
         report = self._make_report(["name", self.field_plain, self.field_overridden])
         cols = {c["name"]: c for c in report.get_columns_data()}
 
@@ -556,15 +521,7 @@ class NumberFormatTests(BaseTestData, TestCase):
     # --- settings override ---
 
     def test_global_settings_override(self):
-        """
-        SLICK_REPORTING_SETTINGS["NUMBER_FORMAT"] is deep-merged with the built-in default.
-
-        User only has to specify the keys they want to change; omitted keys keep their
-        default values.  E.g. setting just decimal_places=4 leaves use_locale untouched.
-
-        Expected resolved format with {"decimal_places": 4}:
-            {"decimal_places": 4, "use_locale": True, "thousands_separator": ","}
-        """
+        """``SLICK_REPORTING_SETTINGS["NUMBER_FORMAT"]`` is merged key by key with the built-in default."""
         with override_settings(SLICK_REPORTING_SETTINGS={"NUMBER_FORMAT": {"decimal_places": 4}}):
             from slick_reporting.app_settings import get_slick_reporting_settings
             resolved = get_slick_reporting_settings()
@@ -577,14 +534,7 @@ class NumberFormatTests(BaseTestData, TestCase):
     # --- time-series ---
 
     def test_time_series_columns_data(self):
-        """
-        Time-series columns carry both ``type`` and ``number_format`` in get_columns_data().
-
-        Time-series columns are named  "<field_name>TS<YYYYMMDD>" (e.g. "nf_plainTS20200131").
-        They were previously missing the ``type`` key, which would silently skip formatting.
-
-        Expected: each TS column has type="number" and a fully-resolved number_format dict.
-        """
+        """Time-series columns carry ``type`` and a full ``number_format``."""
         report = ReportGenerator(
             report_model=SimpleSales,
             date_field="doc_date",
@@ -607,14 +557,7 @@ class NumberFormatTests(BaseTestData, TestCase):
     # --- crosstab ---
 
     def test_crosstab_columns_data(self):
-        """
-        Crosstab columns carry both ``type`` and ``number_format`` in get_columns_data().
-
-        Crosstab columns are named "<field_name>CT<id>" (e.g. "value__sumCT1").
-        Like time-series, they were previously missing the ``type`` key.
-
-        Expected: each CT column has type="number" and a fully-resolved number_format dict.
-        """
+        """Crosstab columns carry ``type`` and a full ``number_format``."""
         report = CrosstabOnClient(crosstab_ids=[self.client1.pk], crosstab_compute_remainder=False)
         with self.subTest("parsed columns have type key"):
             # get_crosstab_parsed_columns() is the internal source for crosstab column metadata

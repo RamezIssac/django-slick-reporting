@@ -1,3 +1,4 @@
+from inspect import isclass
 from threading import Lock
 
 from django.urls import get_resolver
@@ -17,42 +18,31 @@ class DashboardReportRegistry:
 
     def _walk_patterns(self, patterns, namespace=None):
         """Collect the metadata of every named ReportView pattern under ``patterns``, recursing into includes."""
-        from slick_reporting.views import ReportViewBase
-
         results = []
         for pattern in patterns:
             if isinstance(pattern, URLResolver):
-                ns = pattern.namespace
-                if namespace and ns:
-                    full_ns = f"{namespace}:{ns}"
-                elif ns:
-                    full_ns = ns
-                else:
-                    full_ns = namespace
-                results.extend(self._walk_patterns(pattern.url_patterns, full_ns))
-            elif isinstance(pattern, URLPattern):
-                if not pattern.name:
-                    continue
-                view_class = getattr(pattern.callback, "view_class", None)
-                if view_class is None:
-                    continue
-                try:
-                    is_report = issubclass(view_class, ReportViewBase)
-                except TypeError:
-                    continue
-                if not is_report:
-                    continue
-                url_name = f"{namespace}:{pattern.name}" if namespace else pattern.name
-                results.append(
-                    {
-                        "url_name": url_name,
-                        "title": view_class.get_report_title(),
-                        "report_slug": view_class.get_report_slug(),
-                        "description": getattr(view_class, "report_description", ""),
-                        "charts": self._get_report_charts(view_class),
-                    }
-                )
+                full_namespace = ":".join(filter(None, [namespace, pattern.namespace])) or None
+                results.extend(self._walk_patterns(pattern.url_patterns, full_namespace))
+            elif isinstance(pattern, URLPattern) and pattern.name:
+                results.extend(self._report_entry(pattern, namespace))
         return results
+
+    def _report_entry(self, pattern, namespace):
+        """The metadata of ``pattern`` in a one-item list when a ReportView serves it, else an empty list."""
+        from slick_reporting.views import ReportViewBase
+
+        view_class = getattr(pattern.callback, "view_class", None)
+        if not (isclass(view_class) and issubclass(view_class, ReportViewBase)):
+            return []
+        return [
+            {
+                "url_name": f"{namespace}:{pattern.name}" if namespace else pattern.name,
+                "title": view_class.get_report_title(),
+                "report_slug": view_class.get_report_slug(),
+                "description": getattr(view_class, "report_description", ""),
+                "charts": self._get_report_charts(view_class),
+            }
+        ]
 
     @staticmethod
     def _get_report_charts(view_class):

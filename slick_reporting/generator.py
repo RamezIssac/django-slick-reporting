@@ -214,7 +214,7 @@ class ReportGenerator(ReportGeneratorAPI):
         table_name=None,
         total_columns=None,
     ):
-        """
+        """Configure the report and parse its columns.
 
         :param report_model: Main model containing the data
         :param main_queryset: Default to report_model.objects
@@ -637,6 +637,7 @@ class ReportGenerator(ReportGeneratorAPI):
         return data
 
     def get_report_data(self, max_rows=None):
+        """Build the report rows, at most ``max_rows`` of them when given."""
         main_queryset = self.main_queryset[: self.limit_records] if self.limit_records else self.main_queryset
         if max_rows is not None:
             main_queryset = main_queryset[:max_rows]

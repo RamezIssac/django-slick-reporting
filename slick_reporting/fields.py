@@ -76,7 +76,7 @@ class ComputationField:
         return super().__new__(cls)
 
     @classmethod
-    def create(cls, method, field, name=None, verbose_name=None, is_summable=True, number_format=None):
+    def create(cls, method, field, name=None, verbose_name=None, is_summable=True, *, number_format=None):
         """
         Creates a ReportField class on the fly
         :param method: The computation Method to be used
@@ -547,7 +547,8 @@ class SlickReportField(ComputationField):
         )
 
     @classmethod
-    def create(cls, method, field, name=None, verbose_name=None, is_summable=True, number_format=None):
+    def create(cls, method, field, name=None, verbose_name=None, is_summable=True, *, number_format=None):
+        """Deprecated alias of ``ComputationField.create()``."""
         cls.warn()
         return super().create(method, field, name, verbose_name, is_summable, number_format=number_format)
 

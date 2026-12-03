@@ -37,10 +37,14 @@ def user_can_view_report(request, url_name):
     return view is not None and view.test_func()
 
 
-def visible_widgets(request):
-    """SavedWidgets the user may place (own and shared) whose report they may view."""
-    widgets = SavedWidget.objects.filter(Q(owner=request.user) | Q(owner__isnull=True))
-    return [w for w in widgets if user_can_view_report(request, w.report_url_name)]
+def user_widgets(request):
+    """The SavedWidgets the user may place and edit: their own and the shared ones."""
+    return SavedWidget.objects.filter(Q(owner=request.user) | Q(owner__isnull=True))
+
+
+def user_widget(request, widget_id):
+    """One of ``user_widgets()`` by primary key, or None."""
+    return user_widgets(request).filter(pk=widget_id).first() if widget_id else None
 
 
 def saved_widget_dict(widget):
@@ -135,13 +139,11 @@ class DashboardConfiguratorView(LoginRequiredMixin, RequireDashboardEditMixin, T
 
 
 class WidgetBuilderFormView(LoginRequiredMixin, RequireDashboardEditMixin, View):
-    """
-    Returns the chosen report's filter form (rendered crispy HTML, internal FKs stripped) plus its charts.
-    Pass ?report_url_name=... and optionally ?saved_widget_id=... to pre-fill from an existing widget.
-    """
+    """The chosen report's filter form (crispy HTML, internal FKs dropped) and charts, for the widget builder.
+    Pass ?report_url_name=... and optionally ?saved_widget_id=... to pre-fill from an existing widget."""
 
     def get(self, request, *args, **kwargs):
-        """Render the report's filter form, pre-filled from the saved widget when one is given."""
+        """Answer with the filter form and the widget settings, from the saved widget when one is given."""
         report_url_name = request.GET.get("report_url_name", "").strip()
         view = get_report_view(request, report_url_name)
         if view is None:
@@ -149,53 +151,63 @@ class WidgetBuilderFormView(LoginRequiredMixin, RequireDashboardEditMixin, View)
         if not view.test_func():
             return JsonResponse({"status": "error", "message": "Forbidden"}, status=403)
 
-        saved = None
-        saved_widget_id = request.GET.get("saved_widget_id")
-        if saved_widget_id:
-            saved = SavedWidget.objects.filter(
-                Q(owner=request.user) | Q(owner__isnull=True), pk=saved_widget_id
-            ).first()
-
-        report_hook = view.fkeys_filter_func_hook
-        view.fkeys_filter_func_hook = lambda fkeys: {
-            k: v for k, v in report_hook(fkeys).items() if k not in INTERNAL_FKS
-        }
-        form_class = view.get_form_class()
-
-        # Empty dates mean the report's default (rolling) window unless the saved widget pinned them.
-        initial = {"start_date": "", "end_date": ""}
-        if saved and saved.extra_params:
-            qd = QueryDict(saved.extra_params)
-            for key in qd:
-                values = qd.getlist(key)
-                initial[key] = values if len(values) > 1 else values[0]
-        form = form_class(initial=initial)
-        helper = form.get_crispy_helper()
-        helper.form_tag = False
-        form_html = render_crispy_form(form, helper)
-
+        saved = user_widget(request, request.GET.get("saved_widget_id"))
         report = report_registry.get_report(report_url_name) or {}
         return JsonResponse(
             {
                 "status": "ok",
-                "form_html": form_html,
+                "form_html": self.render_filter_form(view, saved),
                 "charts": report.get("charts", []),
                 "report_title": report.get("title", ""),
-                "name": saved.name if saved else report.get("title", ""),
-                "chart_id": saved.chart_id if saved else (report.get("charts") or [{}])[0].get("id", "0"),
-                "display_chart": saved.display_chart if saved else bool(report.get("charts")),
-                "display_table": saved.display_table if saved else False,
-                "column_span": saved.column_span if saved else 12,
+                **self.widget_settings(saved, report),
             }
         )
+
+    @staticmethod
+    def render_filter_form(view, saved):
+        """The report's filter form without internal FKs, pre-filled from the saved widget's query string."""
+        report_hook = view.fkeys_filter_func_hook
+        view.fkeys_filter_func_hook = lambda fkeys: {
+            k: v for k, v in report_hook(fkeys).items() if k not in INTERNAL_FKS
+        }
+        # Empty dates mean the report's default (rolling) window unless the saved widget pinned them.
+        initial = {"start_date": "", "end_date": ""}
+        if saved:
+            for key, values in QueryDict(saved.extra_params).lists():
+                initial[key] = values if len(values) > 1 else values[0]
+        form = view.get_form_class()(initial=initial)
+        helper = form.get_crispy_helper()
+        helper.form_tag = False
+        return render_crispy_form(form, helper)
+
+    @staticmethod
+    def widget_settings(saved, report):
+        """The builder settings of the saved widget, else the defaults for a new widget on ``report``."""
+        if saved:
+            return {
+                "name": saved.name,
+                "chart_id": saved.chart_id,
+                "display_chart": saved.display_chart,
+                "display_table": saved.display_table,
+                "column_span": saved.column_span,
+            }
+        charts = report.get("charts") or [{}]
+        return {
+            "name": report.get("title", ""),
+            "chart_id": charts[0].get("id", "0"),
+            "display_chart": bool(report.get("charts")),
+            "display_table": False,
+            "column_span": 12,
+        }
 
 
 class SavedWidgetView(LoginRequiredMixin, RequireDashboardEditMixin, View):
     """JSON CRUD for reusable SavedWidgets (the widget library)."""
 
     def get(self, request, *args, **kwargs):
-        """List the widgets the user may place."""
-        return JsonResponse({"status": "ok", "widgets": [saved_widget_dict(w) for w in visible_widgets(request)]})
+        """List the widgets the user may place whose report they may view."""
+        widgets = [w for w in user_widgets(request) if user_can_view_report(request, w.report_url_name)]
+        return JsonResponse({"status": "ok", "widgets": [saved_widget_dict(w) for w in widgets]})
 
     def post(self, request, *args, **kwargs):
         """Create, update (``id`` given) or delete (``action: "delete"``) a widget."""
@@ -205,16 +217,7 @@ class SavedWidgetView(LoginRequiredMixin, RequireDashboardEditMixin, View):
             return JsonResponse({"status": "error", "message": "Invalid JSON"}, status=400)
 
         if data.get("action", "save") == "delete":
-            widget = self._get_editable(request, data.get("id"))
-            if widget is None:
-                return JsonResponse({"status": "error", "message": "Not found"}, status=404)
-            if widget.placements.exists():
-                return JsonResponse(
-                    {"status": "error", "message": "Widget is in use on a dashboard; remove it there first."},
-                    status=409,
-                )
-            widget.delete()
-            return JsonResponse({"status": "ok"})
+            return self.delete_widget(user_widget(request, data.get("id")))
 
         report_url_name = (data.get("report_url_name") or "").strip()
         name = (data.get("name") or "").strip()
@@ -236,7 +239,7 @@ class SavedWidgetView(LoginRequiredMixin, RequireDashboardEditMixin, View):
             "extra_params": (data.get("extra_params") or "").strip(),
         }
 
-        widget = self._get_editable(request, data.get("id"))
+        widget = user_widget(request, data.get("id"))
         if widget is not None:
             for key, value in fields.items():
                 setattr(widget, key, value)
@@ -247,11 +250,17 @@ class SavedWidgetView(LoginRequiredMixin, RequireDashboardEditMixin, View):
         return JsonResponse({"status": "ok", "widget": saved_widget_dict(widget)})
 
     @staticmethod
-    def _get_editable(request, widget_id):
-        """A widget the user may edit: their own, or a shared one."""
-        if not widget_id:
-            return None
-        return SavedWidget.objects.filter(Q(owner=request.user) | Q(owner__isnull=True), pk=widget_id).first()
+    def delete_widget(widget):
+        """Delete ``widget`` unless it is missing or placed on a dashboard."""
+        if widget is None:
+            return JsonResponse({"status": "error", "message": "Not found"}, status=404)
+        if widget.placements.exists():
+            return JsonResponse(
+                {"status": "error", "message": "Widget is in use on a dashboard; remove it there first."},
+                status=409,
+            )
+        widget.delete()
+        return JsonResponse({"status": "ok"})
 
 
 class DashboardSaveView(LoginRequiredMixin, RequireDashboardEditMixin, View):
@@ -270,9 +279,7 @@ class DashboardSaveView(LoginRequiredMixin, RequireDashboardEditMixin, View):
             )
             dashboard.widgets.all().delete()
             for order, item in enumerate(data.get("widgets", [])):
-                widget = SavedWidget.objects.filter(
-                    Q(owner=request.user) | Q(owner__isnull=True), pk=item.get("saved_widget_id")
-                ).first()
+                widget = user_widget(request, item.get("saved_widget_id"))
                 if widget is not None:
                     DashboardWidget.objects.create(dashboard=dashboard, saved_widget=widget, order=order)
         return JsonResponse({"status": "ok"})

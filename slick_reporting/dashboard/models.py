@@ -23,6 +23,8 @@ class Dashboard(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
+        """Admin names."""
+
         verbose_name = "Dashboard"
         verbose_name_plural = "Dashboards"
 
@@ -76,6 +78,8 @@ class SavedWidget(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
+        """Admin names and default ordering."""
+
         verbose_name = "Saved Widget"
         verbose_name_plural = "Saved Widgets"
         ordering = ["name"]  # noqa: RUF012
@@ -109,6 +113,8 @@ class DashboardWidget(models.Model):
     order = models.IntegerField(default=0)
 
     class Meta:
+        """Admin names and default ordering."""
+
         verbose_name = "Dashboard Widget"
         verbose_name_plural = "Dashboard Widgets"
         ordering = ["order"]  # noqa: RUF012
