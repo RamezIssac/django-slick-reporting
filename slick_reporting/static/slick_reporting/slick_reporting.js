@@ -62,8 +62,7 @@
             }
         }
         // Strip floating-point noise (e.g. 0.1+0.2 → 0.30000000000004).
-        // toPrecision(14) preserves up to 14 significant digits — enough for any
-        // realistic financial value — while dropping binary-representation artifacts.
+        // toPrecision(14) keeps 14 significant digits and drops binary-representation artifacts.
         for (let i = 0; i < columns.length; i++) {
             let v = total_container[columns[i]];
             if (typeof v === 'number' && isFinite(v) && v !== 0) {

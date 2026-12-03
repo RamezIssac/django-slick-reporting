@@ -28,7 +28,7 @@
                 <div class="card-body">
                     <div class="row g-3" id="dashboard-widgets"><!-- rendered by JS --></div>
                     <div class="text-muted text-center py-4 d-none" id="dashboard-empty">
-                        {% trans "No widgets yet — create one or add from the library." %}
+                        {% trans "No widgets yet. Create one or add one from the library." %}
                     </div>
                 </div>
             </div>
@@ -39,7 +39,7 @@
             <div class="card">
                 <div class="card-header">
                     <h5 class="card-title mb-0">{% trans "Widget library" %}</h5>
-                    <small class="text-muted">{% trans "Reusable widgets — add or edit." %}</small>
+                    <small class="text-muted">{% trans "Reusable widgets: add or edit." %}</small>
                 </div>
                 <ul class="list-group list-group-flush" id="widget-palette"><!-- rendered by JS --></ul>
             </div>
@@ -60,7 +60,7 @@
                 <div class="mb-3">
                     <label class="form-label">{% trans "Report" %}</label>
                     <select class="form-select" id="builder-report-select">
-                        <option value="">{% trans "— choose a report —" %}</option>
+                        <option value="">{% trans "Choose a report" %}</option>
                         {% for report in available_reports %}
                             <option value="{{ report.url_name }}">{{ report.title }}</option>
                         {% endfor %}

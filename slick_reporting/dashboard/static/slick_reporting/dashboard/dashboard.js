@@ -1,4 +1,4 @@
-/* Slick Reporting Dashboard — form-based widget builder & configurator */
+/* Slick Reporting Dashboard: form-based widget builder and configurator */
 (function () {
     "use strict";
 
@@ -22,9 +22,8 @@
                 placements = [];
             }
 
-            // Minimal Bootstrap-5 modal controller that does NOT rely on a global
-            // `bootstrap` object — Tabler (jazzy_tabler) bundles Bootstrap without
-            // exposing window.bootstrap, so `new bootstrap.Modal()` would throw.
+            // Bootstrap 5 modal controller without the global `bootstrap` object:
+            // Tabler (jazzy_tabler) bundles Bootstrap without exposing window.bootstrap.
             var modalEl = document.getElementById("widget-builder-modal");
             var modal = (function (el) {
                 function show() {
