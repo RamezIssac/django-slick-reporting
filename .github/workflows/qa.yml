@@ -1,0 +1,17 @@
+name: qa-gates
+
+# qa-gates hooks on the lines a PR touches, plus coverage and mutation testing of the change, in one PR comment.
+# advisory: true reports the findings and never fails the PR.
+on:
+  pull_request:
+    branches: [ "develop", "master" ]
+
+jobs:
+  qa:
+    uses: RamezIssac/qa-gates/.github/workflows/qa.yml@v1
+    secrets: inherit
+    permissions: {contents: read, pull-requests: write}
+    with:
+      advisory: true
+      src: slick_reporting
+      install: python -m venv .venv && .venv/bin/pip install -e . -r tests/requirements.txt

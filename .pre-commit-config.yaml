@@ -18,3 +18,10 @@ repos:
   rev: v0.0.287
   hooks:
     - id: ruff
+
+# qa-gates: CI runs these hooks in advisory mode, see .github/workflows/qa.yml.
+- repo: https://github.com/RamezIssac/qa-gates
+  rev: v1
+  hooks: [{id: docstrings}, {id: docstring-length}, {id: type-hints}, {id: complexity}, {id: complexity-baseline},
+          {id: positional-args}, {id: size}, {id: hotspots}, {id: comment-blocks}, {id: em-dash},
+          {id: docs-language}, {id: private-names}, {id: single-use}, {id: name-leak}]
