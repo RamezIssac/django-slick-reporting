@@ -140,7 +140,7 @@ class DashboardConfiguratorView(LoginRequiredMixin, RequireDashboardEditMixin, T
 
 class WidgetBuilderFormView(LoginRequiredMixin, RequireDashboardEditMixin, View):
     """The chosen report's filter form (crispy HTML, internal FKs dropped) and charts, for the widget builder.
-    Pass ?report_url_name=... and optionally ?saved_widget_id=... to pre-fill from an existing widget."""
+    GET parameters: ``report_url_name``, and ``saved_widget_id`` to pre-fill from an existing widget."""
 
     def get(self, request, *args, **kwargs):
         """Answer with the filter form and the widget settings, from the saved widget when one is given."""
