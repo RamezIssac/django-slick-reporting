@@ -37,6 +37,11 @@ def user_can_view_report(request, url_name):
     return view is not None and view.test_func()
 
 
+def viewable_reports(request):
+    """The reports of the URLconf that the user may view, with their charts."""
+    return [r for r in report_registry.get_available_reports() if user_can_view_report(request, r["url_name"])]
+
+
 def user_widgets(request):
     """The SavedWidgets the user may place and edit: their own and the shared ones."""
     return SavedWidget.objects.filter(Q(owner=request.user) | Q(owner__isnull=True))
@@ -53,11 +58,7 @@ def saved_widget_dict(widget):
         "id": widget.pk,
         "name": widget.name,
         "report_url_name": widget.report_url_name,
-        "chart_id": widget.chart_id,
-        "display_chart": widget.display_chart,
-        "display_table": widget.display_table,
         "column_span": widget.column_span,
-        "extra_params": widget.extra_params,
         "shared": widget.owner_id is None,
         "html": widget.render(),
     }
@@ -128,9 +129,7 @@ class DashboardConfiguratorView(LoginRequiredMixin, RequireDashboardEditMixin, T
         widgets_ctx = dashboard_context(self.request)
         ctx["dashboard"] = widgets_ctx["dashboard"]
         ctx["current_widgets_json"] = [saved_widget_dict(p.saved_widget) for p in widgets_ctx["widgets"]]
-        ctx["available_reports"] = [
-            r for r in report_registry.get_available_reports() if user_can_view_report(self.request, r["url_name"])
-        ]
+        ctx["available_reports"] = viewable_reports(self.request)
         ctx["builder_form_url"] = reverse("slick_reporting_dashboard:builder_form")
         ctx["saved_widget_url"] = reverse("slick_reporting_dashboard:saved_widget")
         ctx["save_url"] = reverse("slick_reporting_dashboard:save")
@@ -290,5 +289,4 @@ class AvailableReportsAPIView(LoginRequiredMixin, View):
 
     def get(self, request, *args, **kwargs):
         """Return the reports with their charts."""
-        reports = [r for r in report_registry.get_available_reports() if user_can_view_report(request, r["url_name"])]
-        return JsonResponse({"reports": reports})
+        return JsonResponse({"reports": viewable_reports(request)})
