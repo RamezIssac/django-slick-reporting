@@ -39,7 +39,7 @@ class DashboardReportRegistry:
                 "url_name": f"{namespace}:{pattern.name}" if namespace else pattern.name,
                 "title": view_class.get_report_title(),
                 "report_slug": view_class.get_report_slug(),
-                "description": getattr(view_class, "report_description", ""),
+                "description": view_class.report_description,
                 "charts": self._get_report_charts(view_class),
             }
         ]

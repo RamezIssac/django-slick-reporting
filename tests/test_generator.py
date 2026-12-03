@@ -500,7 +500,7 @@ class NumberFormatTests(BaseTestData, TestCase):
 
     def test_create_is_summable_by_default(self):
         """``ComputationField.create()`` makes a summable field unless told otherwise."""
-        self.assertIs(self.field_plain.is_summable, True)
+        self.assertIs(ComputationField.create(Sum, "value", name="nf_summable").is_summable, True)
 
     # --- regular group-by ---
 

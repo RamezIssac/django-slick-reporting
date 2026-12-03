@@ -129,6 +129,9 @@ def plain_view(request):
 class BuilderHookReport(ProductClientSalesMatrix):
     """A report whose FK hook drops product and adds the client FK again under an internal name."""
 
+    report_description = "Clients by product"
+    chart_settings = [{"id": "share", "type": "pie", "data_source": ["__total__"], "title_source": ["name"]}]
+
     @staticmethod
     def fkeys_filter_func_hook(fkeys):
         """Drop ``product_id``; add ``owner_id``, a name the widget builder strips."""

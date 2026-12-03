@@ -1,18 +1,23 @@
 import json
 import re
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.template import Context, Template
 from django.test import RequestFactory, TestCase, override_settings
-from django.urls import reverse
+from django.urls import path, reverse
 
 from slick_reporting.dashboard.models import Dashboard, DashboardWidget, SavedWidget
 from slick_reporting.dashboard.registry import report_registry
 
 from .models import Client
+from .views import ProductClientSalesMatrix
 
 MATRIX_URL = "/product_crosstab_client/"
 MATRIX_CHARTS = [{"id": "0", "title": "awesome report title", "type": "pie"}]
+
+# URLconf of a project that includes no dashboard URLs.
+urlpatterns = [path("product_crosstab_client/", ProductClientSalesMatrix.as_view(), name="product_crosstab_client")]
 
 
 class DashboardTestBase(TestCase):
@@ -142,6 +147,13 @@ class DashboardTagTest(DashboardTestBase):
         """The tag drops widgets the user may not view."""
         self.assertNotIn(MATRIX_URL, self.render(self.plain))
 
+    @override_settings(ROOT_URLCONF="tests.test_dashboard")
+    def test_without_dashboard_urls(self):
+        """Without the dashboard URLs the tag still renders the widgets, with no edit link."""
+        html = self.render(self.admin)
+        self.assertIn(MATRIX_URL, html)
+        self.assertNotIn("Edit Dashboard", html)
+
 
 class SavedWidgetRenderTest(TestCase):
     """``SavedWidget.render()`` passes its chart and display settings to the report widget template."""
@@ -232,10 +244,19 @@ class WidgetBuilderFormTest(DashboardTestBase):
         self.assertRegex(data["form_html"], r'name="start_date" value="2026-01-01"')
         self.assertEqual(len(re.findall(r"<option value=\"\d+\" selected>", data["form_html"])), 2)
 
+    def test_report_missing_from_registry(self):
+        """A report view the registry does not list still gets its form, with empty report metadata."""
+        self.client.force_login(self.admin)
+        with patch.object(report_registry, "get_report", return_value=None):
+            data = self.get_form(report_url_name="report1").json()
+        self.assertEqual((data["charts"], data["report_title"], data["name"], data["chart_id"]), ([], "", "", "0"))
+
     def test_report_fk_hook_and_internal_fks(self):
         """The report's own FK hook applies, then internal FKs such as ``owner_id`` are dropped."""
         self.client.force_login(self.admin)
-        form_html = self.get_form(report_url_name="builder-hook").json()["form_html"]
+        data = self.get_form(report_url_name="builder-hook").json()
+        self.assertEqual(data["chart_id"], "share")
+        form_html = data["form_html"]
         self.assertIn('name="client_id"', form_html)
         self.assertNotIn('name="product_id"', form_html)
         self.assertNotIn('name="owner_id"', form_html)
@@ -401,6 +422,7 @@ class ConfiguratorAndRegistryTest(DashboardTestBase):
             "charts": MATRIX_CHARTS,
         }
         self.assertEqual(reports["product_crosstab_client"], expected)
+        self.assertEqual(reports["builder-hook"]["description"], "Clients by product")
         self.assertIn("reports:monthly", reports)
         self.assertEqual(reports["reports:inner:matrix"]["charts"], MATRIX_CHARTS)
         self.assertEqual(

@@ -176,7 +176,7 @@ class WidgetBuilderFormView(LoginRequiredMixin, RequireDashboardEditMixin, View)
                 initial[key] = values if len(values) > 1 else values[0]
         form = view.get_form_class()(initial=initial)
         helper = form.get_crispy_helper()
-        helper.form_tag = False
+        helper.form_tag = False  # pragma: no mutate, None also renders no <form> tag
         return render_crispy_form(form, helper)
 
     @staticmethod
@@ -233,7 +233,7 @@ class SavedWidgetView(LoginRequiredMixin, RequireDashboardEditMixin, View):
             "report_url_name": report_url_name,
             "chart_id": str(data.get("chart_id", "0")),
             "display_chart": bool(data.get("display_chart", True)),
-            "display_table": bool(data.get("display_table", False)),
+            "display_table": bool(data.get("display_table")),
             "column_span": min(12, max(1, column_span)),
             "extra_params": (data.get("extra_params") or "").strip(),
         }
