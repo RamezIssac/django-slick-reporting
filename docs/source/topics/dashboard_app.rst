@@ -57,9 +57,28 @@ for example in a data migration:
 
 A widget shows only to users who pass its report's access test (``test_func``).
 
-Users edit their own dashboard at ``dashboard/edit/``. Their first save creates a personal dashboard, which replaces
-the shared default for them. With ``SLICK_REPORTING_DASHBOARD_ALLOW_EDIT = False`` in your settings, editing is
-closed and every user sees the shared default.
+The widget builder
+------------------
+
+Users edit their own dashboard at ``dashboard/edit/``: a preview of their dashboard and a library of saved widgets.
+**Create widget** opens the widget builder.
+
+.. image:: _static/srr-dashboard-widget-builder.png
+    :alt: The widget builder with a report chosen
+
+* **Report** lists the report views of the URLconf that the user passes ``test_func()`` for.
+* **Chart**, **Width** and **Show** set ``chart_id``, ``column_span``, ``display_chart`` and ``display_table``.
+* **Filters** is the report's own filter form. Its values are saved in ``extra_params``.
+* **Widget name** is the widget title.
+
+**Save widget** stores the ``SavedWidget`` and adds it to the preview. **Save dashboard** stores the placements.
+
+.. image:: _static/srr-dashboard-editor.png
+    :alt: The dashboard editor with two widgets in the preview
+
+The first save creates a personal dashboard, which replaces the shared default for that user. With
+``SLICK_REPORTING_DASHBOARD_ALLOW_EDIT = False`` in your settings, editing is closed and every user sees the shared
+default.
 
 On the admin index
 ------------------
@@ -83,6 +102,9 @@ your project templates and extend the theme's own index:
         {% include "slick_reporting/js_resources.html" %}
         {% get_charts_media "all" %}
     {% endblock %}
+
+.. image:: _static/srr-dashboard-admin-index.png
+    :alt: The dashboard on the django-jazzy-tabler admin index
 
 .. note::
 
