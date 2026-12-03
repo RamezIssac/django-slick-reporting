@@ -2,10 +2,10 @@ from datetime import datetime
 
 from django.db.models import Sum
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils.translation import gettext_lazy as _
 
-from slick_reporting.fields import ComputationField
+from slick_reporting.fields import ComputationField, SlickReportField
 from slick_reporting.generator import ReportGenerator, ListViewReportGenerator
 from slick_reporting.helpers import get_foreign_keys
 from slick_reporting.registry import field_registry
@@ -454,6 +454,128 @@ class TestListViewGenerator(BaseTestData, TestCase):
         self.assertEqual(len(data), SimpleSales.objects.count())
         self.assertEqual(data[0]["product__name"], "Product 1")
         self.assertEqual(data[0]["client__name"], "Client 1")
+
+
+class NumberFormatTests(BaseTestData, TestCase):
+    """``get_columns_data()`` attaches a ``number_format`` to every number column, for display only.
+    A field's ``number_format`` overrides the keys it names of ``SLICK_REPORTING_SETTINGS["NUMBER_FORMAT"]``."""
+
+    # field_plain uses the global format; field_overridden overrides decimal_places only.
+    field_plain = ComputationField.create(Sum, "value", name="nf_plain")
+    field_overridden = ComputationField.create(Sum, "value", name="nf_overridden", number_format={"decimal_places": 0})
+
+    def _make_report(self, columns, **kwargs):
+        return ReportGenerator(
+            report_model=SimpleSales,
+            date_field="doc_date",
+            group_by="client",
+            columns=columns,
+            **kwargs,
+        )
+
+    def _assert_fully_resolved_format(self, cols_data):
+        """Assert every number column in ``cols_data`` has a number_format holding all three keys."""
+        numeric = [c for c in cols_data if c.get("type") == "number"]
+        self.assertTrue(numeric, "No numeric columns found in columns_data")
+        for col in numeric:
+            with self.subTest(col=col["name"]):
+                fmt = col.get("number_format", {})
+                self.assertIn("decimal_places", fmt)
+                self.assertIn("use_locale", fmt)
+                self.assertIn("thousands_separator", fmt)
+
+    # --- ComputationField ---
+
+    def test_create_number_format(self):
+        """``ComputationField.create()`` stores ``number_format`` as given, None when omitted."""
+        with self.subTest("stored when given"):
+            # field_overridden was created with number_format={"decimal_places": 0}
+            self.assertEqual(self.field_overridden.number_format, {"decimal_places": 0})
+        with self.subTest("None when omitted"):
+            # field_plain was created without number_format → None means "use global"
+            self.assertIsNone(self.field_plain.number_format)
+        with self.subTest("default type is number"):
+            # JS render callback fires only when column type == "number"
+            self.assertEqual(ComputationField.type, "number")
+
+    def test_create_is_summable_by_default(self):
+        """``ComputationField.create()`` makes a summable field unless told otherwise."""
+        self.assertIs(ComputationField.create(Sum, "value", name="nf_summable").is_summable, True)
+
+    def test_deprecated_create_is_summable_by_default(self):
+        """The deprecated ``SlickReportField.create()`` alias warns and keeps the summable default."""
+        with self.assertWarns(DeprecationWarning):
+            field = SlickReportField.create(Sum, "value", name="nf_alias_summable")
+        self.assertIs(field.is_summable, True)
+
+    # --- regular group-by ---
+
+    def test_group_by_columns_data(self):
+        """Group-by number columns get the merged ``number_format``; the text column gets none."""
+        report = self._make_report(["name", self.field_plain, self.field_overridden])
+        cols = {c["name"]: c for c in report.get_columns_data()}
+
+        with self.subTest("numeric gets number_format, text does not"):
+            self.assertIn("number_format", cols[self.field_plain.name])
+            self.assertNotIn("number_format", cols["name"])  # "name" is a text column
+
+        with self.subTest("global default has all keys"):
+            # field_plain has no override → all three keys come from the global default
+            self._assert_fully_resolved_format(list(cols.values()))
+
+        with self.subTest("per-field decimal_places overrides global"):
+            # field_overridden sets decimal_places=0; use_locale and thousands_separator
+            # are inherited from the global and must still be present
+            self.assertEqual(cols[self.field_overridden.name]["number_format"]["decimal_places"], 0)
+
+    # --- settings override ---
+
+    def test_global_settings_override(self):
+        """``SLICK_REPORTING_SETTINGS["NUMBER_FORMAT"]`` is merged key by key with the built-in default."""
+        with override_settings(SLICK_REPORTING_SETTINGS={"NUMBER_FORMAT": {"decimal_places": 4}}):
+            from slick_reporting.app_settings import get_slick_reporting_settings
+            resolved = get_slick_reporting_settings()
+            with self.subTest("override applied"):
+                self.assertEqual(resolved["NUMBER_FORMAT"]["decimal_places"], 4)
+            with self.subTest("other keys fall back to defaults"):
+                # use_locale was not overridden → must still be present from the built-in default
+                self.assertIn("use_locale", resolved["NUMBER_FORMAT"])
+
+    # --- time-series ---
+
+    def test_time_series_columns_data(self):
+        """Time-series columns carry ``type`` and a full ``number_format``."""
+        report = ReportGenerator(
+            report_model=SimpleSales,
+            date_field="doc_date",
+            group_by="client",
+            columns=["name", "__time_series__"],
+            time_series_columns=[self.field_plain],
+            time_series_pattern="monthly",
+            start_date=datetime(2020, 1, 1),
+            end_date=datetime(2020, 3, 31),  # 3 monthly columns
+        )
+        with self.subTest("parsed columns have type key"):
+            # get_time_series_parsed_columns() is the internal source; type must be present
+            # before get_columns_data() can forward it to the frontend
+            for col in report.get_time_series_parsed_columns():
+                self.assertIn("type", col)
+        with self.subTest("columns_data has number_format for TS columns"):
+            ts_cols = [c for c in report.get_columns_data() if "TS" in c["name"]]
+            self._assert_fully_resolved_format(ts_cols)
+
+    # --- crosstab ---
+
+    def test_crosstab_columns_data(self):
+        """Crosstab columns carry ``type`` and a full ``number_format``."""
+        report = CrosstabOnClient(crosstab_ids=[self.client1.pk], crosstab_compute_remainder=False)
+        with self.subTest("parsed columns have type key"):
+            # get_crosstab_parsed_columns() is the internal source for crosstab column metadata
+            for col in report.get_crosstab_parsed_columns():
+                self.assertIn("type", col)
+        with self.subTest("columns_data has number_format for CT columns"):
+            ct_cols = [c for c in report.get_columns_data() if "CT" in c["name"]]
+            self._assert_fully_resolved_format(ct_cols)
 
 
 class TestDateWindow(TestCase):

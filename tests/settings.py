@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     # 'django.contrib.admin.apps.SimpleAdminConfig',
     "django.contrib.staticfiles",
     "slick_reporting",
+    "slick_reporting.dashboard",
     "crispy_forms",
     "crispy_bootstrap4",
     "tests",

@@ -37,6 +37,10 @@ class ComputationField:
     type = "number"
     """Just a string describing what this computation field return, usually passed to frontend"""
 
+    number_format = None
+    """Per-field number format override. Dict with keys: decimal_places, use_locale, thousands_separator.
+    None means use the global NUMBER_FORMAT setting."""
+
     is_summable = True
     """Indicate if this computation can be summed over. Useful to be passed to frontend or whenever needed"""
 
@@ -72,7 +76,7 @@ class ComputationField:
         return super().__new__(cls)
 
     @classmethod
-    def create(cls, method, field, name=None, verbose_name=None, is_summable=True):
+    def create(cls, method, field, name=None, verbose_name=None, is_summable=True, *, number_format=None):
         """
         Creates a ReportField class on the fly
         :param method: The computation Method to be used
@@ -80,6 +84,8 @@ class ComputationField:
         :param name: a name to refer to this field else where
         :param verbose_name: Verbose name
         :param is_summable:
+        :param number_format: Optional dict to override global NUMBER_FORMAT for this field.
+            Keys: decimal_places, use_locale, thousands_separator.
         :return:
         """
         if not name:
@@ -96,6 +102,7 @@ class ComputationField:
                 "calculation_field": field,
                 "calculation_method": method,
                 "is_summable": is_summable,
+                "number_format": number_format,
             },
         )
         return report_klass
@@ -402,9 +409,7 @@ class FirstBalanceField(ComputationField):
             from_date_value = extra_filters.get(f"{self.date_field}__gte")
             extra_filters.pop(f"{self.date_field}__gte", None)
             extra_filters[f"{self.date_field}__lt"] = from_date_value
-        return super().prepare(
-            q_filters, kwargs_filters, main_queryset, group_by, prevent_group_by, **kwargs
-        )
+        return super().prepare(q_filters, kwargs_filters, main_queryset, group_by, prevent_group_by, **kwargs)
 
     def resolve(self, prepared_results, required_computation_results: dict, current_pk, current_row=None) -> float:
         if not self.date_field:
@@ -542,9 +547,10 @@ class SlickReportField(ComputationField):
         )
 
     @classmethod
-    def create(cls, method, field, name=None, verbose_name=None, is_summable=True):
+    def create(cls, method, field, name=None, verbose_name=None, is_summable=True, *, number_format=None):
+        """Deprecated alias of ``ComputationField.create()``."""
         cls.warn()
-        return super().create(method, field, name, verbose_name, is_summable)
+        return super().create(method, field, name, verbose_name, is_summable, number_format=number_format)
 
     def __new__(cls, *args, **kwargs):
         cls.warn()

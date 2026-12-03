@@ -26,4 +26,6 @@ urlpatterns = helpers.get_urls_patterns() + [
     path("dashboard/", views.Dashboard.as_view(), name="dashboard"),
     path("dashboard/", include("slick_reporting.llm.urls")),
     path("admin/", admin.site.urls),
+    path("accounts/", include("django.contrib.auth.urls")),
+    path("sr-dashboard/", include("slick_reporting.dashboard.urls")),
 ]

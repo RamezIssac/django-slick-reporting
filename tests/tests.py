@@ -710,7 +710,7 @@ class TestView(BaseTestData, TestCase):
 
         response = self.client.get(reverse("report1"), data={"_export": "csv"})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response["Content-Type"], "text/csv")
+        self.assertEqual(response["Content-Type"], "text/csv; charset=utf-8")
         content = b"".join(response.streaming_content).decode()
         lines = content.strip().splitlines()
         self.assertEqual(len(lines), len(rows) + 1)  # header row + one line per report row
