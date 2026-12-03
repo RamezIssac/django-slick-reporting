@@ -1,8 +1,12 @@
 from django.conf import settings
 from django.db import models
 
+from slick_reporting.templatetags.slick_reporting_tags import get_widget_from_url
+
 
 class Dashboard(models.Model):
+    """An ordered set of widgets: a user's personal dashboard, or the shared default when ``user`` is empty."""
+
     name = models.CharField(max_length=200)
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
@@ -23,6 +27,7 @@ class Dashboard(models.Model):
         verbose_name_plural = "Dashboards"
 
     def __str__(self):
+        """Name the owner, or mark the dashboard as shared."""
         if self.user:
             return f"{self.user}'s Dashboard"
         return f"{self.name} (shared)"
@@ -73,10 +78,22 @@ class SavedWidget(models.Model):
     class Meta:
         verbose_name = "Saved Widget"
         verbose_name_plural = "Saved Widgets"
-        ordering = ["name"]
+        ordering = ["name"]  # noqa: RUF012
 
     def __str__(self):
+        """Return the widget title."""
         return self.name
+
+    def render(self):
+        """Render the widget HTML through the report widget template, as ``{% get_widget_from_url %}`` does."""
+        return get_widget_from_url(
+            url_name=self.report_url_name,
+            chart_id=self.chart_id,
+            display_chart=self.display_chart,
+            display_table=self.display_table,
+            extra_params=self.extra_params,
+            title=self.name,
+        )
 
 
 class DashboardWidget(models.Model):
@@ -94,7 +111,8 @@ class DashboardWidget(models.Model):
     class Meta:
         verbose_name = "Dashboard Widget"
         verbose_name_plural = "Dashboard Widgets"
-        ordering = ["order"]
+        ordering = ["order"]  # noqa: RUF012
 
     def __str__(self):
+        """Name the widget and its dashboard."""
         return f"{self.saved_widget} on {self.dashboard}"

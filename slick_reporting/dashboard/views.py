@@ -9,6 +9,7 @@ from django.shortcuts import redirect
 from django.urls import NoReverseMatch, resolve, reverse
 from django.views.generic import TemplateView, View
 
+from ..views import ReportViewBase
 from .app_settings import dashboard_edit_allowed
 from .models import Dashboard, DashboardWidget, SavedWidget
 from .registry import report_registry
@@ -17,32 +18,70 @@ from .registry import report_registry
 INTERNAL_FKS = {"polymorphic_ctype_id", "owner_id", "lastmod_user_id", "created_by_id", "lastmod_by_id"}
 
 
-def _url_ok(url_name):
+def get_report_view(request, url_name):
+    """Return the report view behind ``url_name``, set up for ``request``, or None when it names no report view."""
     try:
-        reverse(url_name)
-        return True
-    except NoReverseMatch:
-        return False
+        view_class = resolve(reverse(url_name)).func.view_class
+    except (NoReverseMatch, AttributeError):
+        return None
+    if not issubclass(view_class, ReportViewBase):
+        return None
+    view = view_class()
+    view.setup(request)
+    return view
+
+
+def user_can_view_report(request, url_name):
+    """True when ``url_name`` is a report view whose access test passes for ``request``."""
+    view = get_report_view(request, url_name)
+    return view is not None and view.test_func()
+
+
+def visible_widgets(request):
+    """SavedWidgets the user may place (own and shared) whose report they may view."""
+    widgets = SavedWidget.objects.filter(Q(owner=request.user) | Q(owner__isnull=True))
+    return [w for w in widgets if user_can_view_report(request, w.report_url_name)]
 
 
 def saved_widget_dict(widget):
-    """Full client-side representation of a SavedWidget, incl. the resolved report URL
-    so the configurator can render a live preview without server round-trips per render."""
-    try:
-        report_url = reverse(widget.report_url_name)
-    except NoReverseMatch:
-        report_url = "#"
+    """Client-side representation of a SavedWidget, with its rendered widget HTML for the configurator preview."""
     return {
         "id": widget.pk,
         "name": widget.name,
         "report_url_name": widget.report_url_name,
-        "report_url": report_url,
         "chart_id": widget.chart_id,
         "display_chart": widget.display_chart,
         "display_table": widget.display_table,
         "column_span": widget.column_span,
         "extra_params": widget.extra_params,
         "shared": widget.owner_id is None,
+        "html": widget.render(),
+    }
+
+
+def get_dashboard(user):
+    """The user's personal dashboard, else the shared default.
+    With editing disabled the shared default always wins: personal dashboards can then no longer be curated."""
+    shared_default = Dashboard.objects.filter(user__isnull=True, is_default=True).first()
+    if not dashboard_edit_allowed():
+        return shared_default
+    return Dashboard.objects.filter(user=user).first() or shared_default
+
+
+def dashboard_context(request):
+    """Context of the dashboard widgets template: the dashboard, its viewable placements and the edit URL."""
+    dashboard = get_dashboard(request.user)
+    placements = dashboard.widgets.select_related("saved_widget") if dashboard else []
+    edit_url = None
+    if dashboard_edit_allowed():
+        try:
+            edit_url = reverse("slick_reporting_dashboard:configurator")
+        except NoReverseMatch:
+            pass
+    return {
+        "dashboard": dashboard,
+        "widgets": [p for p in placements if user_can_view_report(request, p.saved_widget.report_url_name)],
+        "edit_url": edit_url,
     }
 
 
@@ -50,80 +89,44 @@ class RequireDashboardEditMixin:
     """Block the view when dashboard editing is disabled (read-only mode)."""
 
     def dispatch(self, request, *args, **kwargs):
+        """Answer with ``edit_disabled_response()`` when editing is off."""
         if not dashboard_edit_allowed():
             return self.edit_disabled_response(request)
         return super().dispatch(request, *args, **kwargs)
 
     def edit_disabled_response(self, request):
+        """The response sent when editing is off."""
         return HttpResponseForbidden("Dashboard editing is disabled.")
 
 
-class DashboardMixin:
-    def get_dashboard(self, request):
-        """
-        Return the dashboard to display: the user's personal Dashboard, else the
-        shared default. When editing is disabled, personal dashboards can't be
-        created/curated by users, so any that linger are stale — always use the
-        shared default instead (otherwise a stale personal dashboard would shadow
-        the curated one and the page would look empty).
-        """
-        shared_default = Dashboard.objects.filter(user__isnull=True, is_default=True).first()
-        if not dashboard_edit_allowed():
-            return shared_default
-        try:
-            return Dashboard.objects.get(user=request.user)
-        except Dashboard.DoesNotExist:
-            return shared_default
+class DashboardView(LoginRequiredMixin, TemplateView):
+    """The dashboard page: the user's dashboard, else the shared default."""
 
-    def get_or_create_user_dashboard(self, request):
-        dashboard, _ = Dashboard.objects.get_or_create(
-            user=request.user,
-            defaults={"name": f"{request.user}'s Dashboard"},
-        )
-        return dashboard
-
-    def get_placements(self, dashboard):
-        """Ordered placements whose report still resolves."""
-        if not dashboard:
-            return []
-        return [
-            p for p in dashboard.widgets.select_related("saved_widget").all() if _url_ok(p.saved_widget.report_url_name)
-        ]
-
-    def get_saved_widget_palette(self, request):
-        """SavedWidgets available to this user (own + shared), with resolvable reports."""
-        qs = SavedWidget.objects.filter(Q(owner=request.user) | Q(owner__isnull=True))
-        return [w for w in qs if _url_ok(w.report_url_name)]
-
-
-class DashboardView(LoginRequiredMixin, DashboardMixin, TemplateView):
     template_name = "slick_reporting/dashboard/dashboard.html"
 
     def get_context_data(self, **kwargs):
-        ctx = super().get_context_data(**kwargs)
-        dashboard = self.get_dashboard(self.request)
-        ctx["dashboard"] = dashboard
-        ctx["widgets"] = self.get_placements(dashboard)
-        ctx["can_edit"] = dashboard_edit_allowed()
-        return ctx
+        """Add the dashboard widgets context."""
+        return {**super().get_context_data(**kwargs), **dashboard_context(self.request)}
 
 
-class DashboardConfiguratorView(LoginRequiredMixin, RequireDashboardEditMixin, DashboardMixin, TemplateView):
+class DashboardConfiguratorView(LoginRequiredMixin, RequireDashboardEditMixin, TemplateView):
+    """Page to build widgets and arrange them on the user's dashboard."""
+
     template_name = "slick_reporting/dashboard/configurator.html"
 
     def edit_disabled_response(self, request):
-        # Friendlier than a 403 for a page: send the user to the read-only dashboard.
+        """Send the user to the read-only dashboard."""
         return redirect("slick_reporting_dashboard:dashboard")
 
     def get_context_data(self, **kwargs):
+        """Add the current placements, the reports the user may view and the endpoint URLs."""
         ctx = super().get_context_data(**kwargs)
-        dashboard = self.get_dashboard(self.request)
-        placements = self.get_placements(dashboard)
-        ctx["dashboard"] = dashboard
-        ctx["current_widgets"] = placements
-        ctx["current_widgets_json"] = [saved_widget_dict(p.saved_widget) for p in placements]
-        ctx["available_reports"] = report_registry.get_available_reports()
-        ctx["saved_widgets"] = self.get_saved_widget_palette(self.request)
+        widgets_ctx = dashboard_context(self.request)
+        ctx["dashboard"] = widgets_ctx["dashboard"]
+        ctx["current_widgets_json"] = [saved_widget_dict(p.saved_widget) for p in widgets_ctx["widgets"]]
+        ctx["available_reports"] = [
+            r for r in report_registry.get_available_reports() if user_can_view_report(self.request, r["url_name"])
+        ]
         ctx["builder_form_url"] = reverse("slick_reporting_dashboard:builder_form")
         ctx["saved_widget_url"] = reverse("slick_reporting_dashboard:saved_widget")
         ctx["save_url"] = reverse("slick_reporting_dashboard:save")
@@ -133,18 +136,18 @@ class DashboardConfiguratorView(LoginRequiredMixin, RequireDashboardEditMixin, D
 
 class WidgetBuilderFormView(LoginRequiredMixin, RequireDashboardEditMixin, View):
     """
-    Returns the chosen report's filter form (rendered crispy HTML, internal FKs
-    stripped) plus its available charts, so the builder can configure a widget.
-    Pass ?report_url_name=... and optionally ?saved_widget_id=... to pre-fill from
-    an existing widget for editing.
+    Returns the chosen report's filter form (rendered crispy HTML, internal FKs stripped) plus its charts.
+    Pass ?report_url_name=... and optionally ?saved_widget_id=... to pre-fill from an existing widget.
     """
 
     def get(self, request, *args, **kwargs):
+        """Render the report's filter form, pre-filled from the saved widget when one is given."""
         report_url_name = request.GET.get("report_url_name", "").strip()
-        if not _url_ok(report_url_name):
+        view = get_report_view(request, report_url_name)
+        if view is None:
             return JsonResponse({"status": "error", "message": "Unknown report"}, status=400)
-
-        view_class = resolve(reverse(report_url_name)).func.view_class
+        if not view.test_func():
+            return JsonResponse({"status": "error", "message": "Forbidden"}, status=403)
 
         saved = None
         saved_widget_id = request.GET.get("saved_widget_id")
@@ -153,20 +156,17 @@ class WidgetBuilderFormView(LoginRequiredMixin, RequireDashboardEditMixin, View)
                 Q(owner=request.user) | Q(owner__isnull=True), pk=saved_widget_id
             ).first()
 
-        # Build the report's own filter form, dropping internal FKs, and pre-fill
-        # from the saved widget's stored querystring when editing.
-        view = view_class()
-        view.request = request
-        view.args, view.kwargs = (), {}
-        view.fkeys_filter_func_hook = lambda fkeys: {k: v for k, v in fkeys.items() if k not in INTERNAL_FKS}
+        report_hook = view.fkeys_filter_func_hook
+        view.fkeys_filter_func_hook = lambda fkeys: {
+            k: v for k, v in report_hook(fkeys).items() if k not in INTERNAL_FKS
+        }
         form_class = view.get_form_class()
 
-        # Dates default to empty (=> report default range, i.e. "rolling") unless the
-        # saved widget pinned them.
+        # Empty dates mean the report's default (rolling) window unless the saved widget pinned them.
         initial = {"start_date": "", "end_date": ""}
         if saved and saved.extra_params:
             qd = QueryDict(saved.extra_params)
-            for key in qd.keys():
+            for key in qd:
                 values = qd.getlist(key)
                 initial[key] = values if len(values) > 1 else values[0]
         form = form_class(initial=initial)
@@ -194,19 +194,17 @@ class SavedWidgetView(LoginRequiredMixin, RequireDashboardEditMixin, View):
     """JSON CRUD for reusable SavedWidgets (the widget library)."""
 
     def get(self, request, *args, **kwargs):
-        qs = SavedWidget.objects.filter(Q(owner=request.user) | Q(owner__isnull=True))
-        widgets = [saved_widget_dict(w) for w in qs if _url_ok(w.report_url_name)]
-        return JsonResponse({"status": "ok", "widgets": widgets})
+        """List the widgets the user may place."""
+        return JsonResponse({"status": "ok", "widgets": [saved_widget_dict(w) for w in visible_widgets(request)]})
 
     def post(self, request, *args, **kwargs):
+        """Create, update (``id`` given) or delete (``action: "delete"``) a widget."""
         try:
             data = json.loads(request.body)
         except (json.JSONDecodeError, ValueError):
             return JsonResponse({"status": "error", "message": "Invalid JSON"}, status=400)
 
-        action = data.get("action", "save")
-
-        if action == "delete":
+        if data.get("action", "save") == "delete":
             widget = self._get_editable(request, data.get("id"))
             if widget is None:
                 return JsonResponse({"status": "error", "message": "Not found"}, status=404)
@@ -220,24 +218,23 @@ class SavedWidgetView(LoginRequiredMixin, RequireDashboardEditMixin, View):
 
         report_url_name = (data.get("report_url_name") or "").strip()
         name = (data.get("name") or "").strip()
-        if not name or not _url_ok(report_url_name):
+        if not name or not user_can_view_report(request, report_url_name):
             return JsonResponse({"status": "error", "message": "Name and a valid report are required"}, status=400)
 
         try:
             column_span = int(data.get("column_span", 12))
         except (TypeError, ValueError):
             column_span = 12
-        column_span = min(12, max(1, column_span))
 
-        fields = dict(
-            name=name,
-            report_url_name=report_url_name,
-            chart_id=str(data.get("chart_id", "0")),
-            display_chart=bool(data.get("display_chart", True)),
-            display_table=bool(data.get("display_table", False)),
-            column_span=column_span,
-            extra_params=(data.get("extra_params") or "").strip(),
-        )
+        fields = {
+            "name": name,
+            "report_url_name": report_url_name,
+            "chart_id": str(data.get("chart_id", "0")),
+            "display_chart": bool(data.get("display_chart", True)),
+            "display_table": bool(data.get("display_table", False)),
+            "column_span": min(12, max(1, column_span)),
+            "extra_params": (data.get("extra_params") or "").strip(),
+        }
 
         widget = self._get_editable(request, data.get("id"))
         if widget is not None:
@@ -251,40 +248,40 @@ class SavedWidgetView(LoginRequiredMixin, RequireDashboardEditMixin, View):
 
     @staticmethod
     def _get_editable(request, widget_id):
-        """A widget the user may edit: their own, or a shared one they can adopt-edit."""
+        """A widget the user may edit: their own, or a shared one."""
         if not widget_id:
             return None
         return SavedWidget.objects.filter(Q(owner=request.user) | Q(owner__isnull=True), pk=widget_id).first()
 
 
-class DashboardSaveView(LoginRequiredMixin, RequireDashboardEditMixin, DashboardMixin, View):
+class DashboardSaveView(LoginRequiredMixin, RequireDashboardEditMixin, View):
     """Persist the ordered list of SavedWidget placements on the user's dashboard."""
 
     def post(self, request, *args, **kwargs):
+        """Replace the placements of the user's dashboard, creating the dashboard on first save."""
         try:
             data = json.loads(request.body)
         except (json.JSONDecodeError, ValueError):
             return JsonResponse({"status": "error", "message": "Invalid JSON"}, status=400)
 
-        items = data.get("widgets", [])
         with transaction.atomic():
-            dashboard = self.get_or_create_user_dashboard(request)
+            dashboard, _ = Dashboard.objects.get_or_create(
+                user=request.user, defaults={"name": f"{request.user}'s Dashboard"}
+            )
             dashboard.widgets.all().delete()
-            for order, item in enumerate(items):
-                saved_widget_id = item.get("saved_widget_id")
+            for order, item in enumerate(data.get("widgets", [])):
                 widget = SavedWidget.objects.filter(
-                    Q(owner=request.user) | Q(owner__isnull=True), pk=saved_widget_id
+                    Q(owner=request.user) | Q(owner__isnull=True), pk=item.get("saved_widget_id")
                 ).first()
-                if widget is None:
-                    continue
-                DashboardWidget.objects.create(
-                    dashboard=dashboard,
-                    saved_widget=widget,
-                    order=item.get("order", order),
-                )
+                if widget is not None:
+                    DashboardWidget.objects.create(dashboard=dashboard, saved_widget=widget, order=order)
         return JsonResponse({"status": "ok"})
 
 
 class AvailableReportsAPIView(LoginRequiredMixin, View):
+    """JSON list of the report views the user may view."""
+
     def get(self, request, *args, **kwargs):
-        return JsonResponse({"reports": report_registry.get_available_reports()})
+        """Return the reports with their charts."""
+        reports = [r for r in report_registry.get_available_reports() if user_can_view_report(request, r["url_name"])]
+        return JsonResponse({"reports": reports})

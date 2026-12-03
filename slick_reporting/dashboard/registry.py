@@ -11,10 +11,12 @@ class DashboardReportRegistry:
     """
 
     def __init__(self):
+        """Start with an empty cache."""
         self._cache = None
         self._lock = Lock()
 
     def _walk_patterns(self, patterns, namespace=None):
+        """Collect the metadata of every named ReportView pattern under ``patterns``, recursing into includes."""
         from slick_reporting.views import ReportViewBase
 
         results = []
@@ -54,17 +56,11 @@ class DashboardReportRegistry:
 
     @staticmethod
     def _get_report_charts(view_class):
-        """
-        Return the report's charts as [{id, title, type}], using the generator's own
-        normalization so the ids match what the front end uses to select a chart.
-        """
-        try:
-            charts = view_class.report_generator_class.get_chart_settings(
-                chart_settings=view_class.chart_settings or [],
-                default_chart_title=view_class.get_report_title(),
-            )
-        except Exception:
-            return []
+        """Return the report's charts as [{id, title, type}], normalized by the generator as the front end sees them."""
+        charts = view_class.report_generator_class.get_chart_settings(
+            chart_settings=view_class.chart_settings or [],
+            default_chart_title=view_class.get_report_title(),
+        )
         return [{"id": c.get("id"), "title": c.get("title", ""), "type": c.get("type", "")} for c in charts]
 
     def get_report(self, url_name):
@@ -75,6 +71,7 @@ class DashboardReportRegistry:
         return None
 
     def get_available_reports(self):
+        """Metadata of every ReportView in the root URLconf, walked once and cached."""
         if self._cache is not None:
             return self._cache
         with self._lock:
@@ -84,6 +81,7 @@ class DashboardReportRegistry:
         return self._cache
 
     def clear_cache(self):
+        """Forget the walked reports, e.g. after the URLconf changed."""
         with self._lock:
             self._cache = None
 

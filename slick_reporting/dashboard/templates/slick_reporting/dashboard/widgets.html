@@ -1,0 +1,24 @@
+{% load i18n %}
+{% if edit_url %}
+    <div class="d-flex justify-content-end mb-2">
+        <a href="{{ edit_url }}" class="btn btn-outline-primary btn-sm">{% trans "Edit Dashboard" %}</a>
+    </div>
+{% endif %}
+{% if widgets %}
+    <div class="row">
+        {% for placement in widgets %}
+            <div class="col-12 col-lg-{{ placement.saved_widget.column_span }} mb-3">
+                {{ placement.saved_widget.render }}
+            </div>
+        {% endfor %}
+    </div>
+{% else %}
+    <div class="card text-center py-5 mb-3">
+        <div class="card-body">
+            <h4 class="text-muted">{% trans "No widgets configured" %}</h4>
+            {% if edit_url %}
+                <p class="text-muted mb-0">{% trans "Build and add reports to your dashboard to get started." %}</p>
+            {% endif %}
+        </div>
+    </div>
+{% endif %}

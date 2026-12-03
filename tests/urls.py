@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import include, path
 from . import views
 
 urlpatterns = [
@@ -39,4 +39,5 @@ urlpatterns = [
     path(
         "list-report/", views.SimpleSalesListReport.as_view(), name="list-report"
     ),
+    path("dashboard/", include("slick_reporting.dashboard.urls")),
 ]

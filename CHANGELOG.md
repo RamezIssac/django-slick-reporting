@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **Dashboard app** (`slick_reporting.dashboard`): a dashboard of report widgets stored in the database, a shared
+  default plus optional personal dashboards, a configurator page to build and arrange widgets, and a
+  `{% slick_dashboard %}` tag that renders the user's dashboard in any template, such as the admin index. Widgets render
+  through `get_widget_from_url` and show only for reports the user may view. See the "Dashboard App" topic.
+- **Share a report**: the report form has a Share button that copies the page URL; filtering writes the form values
+  into that URL, and a report page opened with a query string loads with those filters.
+- **`DATATABLE_LANGUAGE` setting**, passed to the DataTables `language` option.
 - **Run reports without a page**: `ReportViewBase.run(request, params)` binds the report form from JSON
   params (defaults computed at call time), rejects unknown params and returns the full response, or raises
   `ValidationError` with the form errors. Views declare GET params read outside the form in `extra_params`.
@@ -69,6 +76,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- The default end date covers the whole current day (23:59:59), not the moment of the request.
+- CSV exports declare `charset=utf-8`.
+- Datatable footer totals drop floating point noise (`0.1 + 0.2` shows `0.3`).
 - `ListReportView` applies the requested date range. It used the default window whatever dates the
   form held, and `ListViewReportGenerator` dropped rows dated exactly on the start date.
 - `SLICK_REPORTING_SETTINGS["DEFAULT_START_DATE_TIME"]` and `["DEFAULT_END_DATE_TIME"]` are computed on

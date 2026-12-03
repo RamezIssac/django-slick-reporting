@@ -32,6 +32,7 @@ You saw how to use the ReportView class in the tutorial and you identified the t
    list_report_options
    filter_form
    widgets
+   dashboard_app
    integrating_slick_reporting
    charts
    exporting

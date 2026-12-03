@@ -15,7 +15,6 @@
 
             // ---- state: ordered placements on this dashboard ----
             var placements = [];
-            var previewSeq = 0; // unique ids so slick's per-element chart cache never collides on re-render
             try {
                 var raw = document.getElementById("dashboard-initial-data");
                 if (raw) placements = JSON.parse(raw.textContent) || [];
@@ -71,31 +70,20 @@
                 }
             }
 
+            // The widget markup is p.html, rendered on the server by the report widget template.
             function buildCard(p) {
                 var span = p.column_span || 12;
                 var $col = $('<div class="col-12 col-lg-' + span + '"></div>').attr("data-saved-id", p.id);
-                var $card = $('<div class="card h-100"></div>');
-                var $header = $('<div class="card-header d-flex align-items-center py-1 px-2"></div>');
-                $header.append('<span class="small fw-semibold text-truncate me-auto">' + escapeHtml(p.name) + "</span>");
+                var $toolbar = $('<div class="d-flex justify-content-end mb-1"></div>');
                 var $grp = $('<div class="btn-group btn-group-sm"></div>');
                 $grp.append('<button type="button" class="btn btn-outline-secondary" data-act="left" title="Move earlier"><i class="fas fa-arrow-left"></i></button>');
                 $grp.append('<button type="button" class="btn btn-outline-secondary" data-act="right" title="Move later"><i class="fas fa-arrow-right"></i></button>');
                 $grp.append('<button type="button" class="btn btn-outline-primary" data-act="edit" title="Edit widget"><i class="fas fa-pen"></i></button>');
                 $grp.append('<button type="button" class="btn btn-outline-danger" data-act="remove" title="Remove from dashboard"><i class="fas fa-times"></i></button>');
-                $header.append($grp);
-                $card.append($header);
-
-                var $body = $('<div class="card-body p-2"></div>');
-                var $widget = $('<div data-report-widget data-no-auto-load data-display-chart-selector="false"></div>')
-                    .attr("id", "sr-preview-" + (++previewSeq))
-                    .attr("data-report-url", p.report_url)
-                    .attr("data-extra-params", p.extra_params || "")
-                    .attr("data-chart-id", p.chart_id || "0");
-                if (p.display_chart) $widget.append("<div data-report-chart></div>");
-                if (p.display_table) $widget.append("<div data-report-table></div>");
-                $body.append($widget);
-                $card.append($body);
-                $col.append($card);
+                $toolbar.append($grp);
+                $col.append($toolbar).append(p.html);
+                // loadPreview() fetches it; keep the loader's own page-load pass off it
+                var $widget = $col.find("[data-report-widget]").attr("data-no-auto-load", "");
 
                 $grp.find('[data-act="left"]').on("click", function () { move(p.id, -1); });
                 $grp.find('[data-act="right"]').on("click", function () { move(p.id, 1); });
