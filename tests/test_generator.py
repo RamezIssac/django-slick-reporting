@@ -5,7 +5,7 @@ from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils.translation import gettext_lazy as _
 
-from slick_reporting.fields import ComputationField
+from slick_reporting.fields import ComputationField, SlickReportField
 from slick_reporting.generator import ReportGenerator, ListViewReportGenerator
 from slick_reporting.helpers import get_foreign_keys
 from slick_reporting.registry import field_registry
@@ -501,6 +501,12 @@ class NumberFormatTests(BaseTestData, TestCase):
     def test_create_is_summable_by_default(self):
         """``ComputationField.create()`` makes a summable field unless told otherwise."""
         self.assertIs(ComputationField.create(Sum, "value", name="nf_summable").is_summable, True)
+
+    def test_deprecated_create_is_summable_by_default(self):
+        """The deprecated ``SlickReportField.create()`` alias warns and keeps the summable default."""
+        with self.assertWarns(DeprecationWarning):
+            field = SlickReportField.create(Sum, "value", name="nf_alias_summable")
+        self.assertIs(field.is_summable, True)
 
     # --- regular group-by ---
 
