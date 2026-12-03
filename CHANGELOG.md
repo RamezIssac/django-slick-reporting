@@ -36,12 +36,12 @@ All notable changes to this project will be documented in this file.
   `DYNAMIC_REPORT_SPEC_SCHEMA` documents the spec;
   `describe_dynamic_report_models(request)` lists the usable models and fields. See the
   "Running Reports Without a Page" topic.
-- **Datatable number formatting** — numeric columns in the datatable can now be displayed
+- **Datatable number formatting**: numeric columns in the datatable can now be displayed
   with locale-aware thousands separators and configurable decimal places.
   Raw values are kept in the JSON response so DataTables sorting and footer summation
   are unaffected; formatting is display-only via a DataTables `render` callback.
 
-  **Global default** — add to Django settings:
+  **Global default**: add to Django settings:
 
   ```python
   SLICK_REPORTING_SETTINGS = {
@@ -53,12 +53,12 @@ All notable changes to this project will be documented in this file.
   }
   ```
 
-  **Per-field override** — passed to `ComputationField.create()` or set as a class
+  **Per-field override**: passed to `ComputationField.create()` or set as a class
   attribute on a `ComputationField` subclass. Only the specified keys override the
   global; omitted keys are inherited:
 
   ```python
-  # Integer quantity — no decimal places
+  # Integer quantity, no decimal places
   QuantityField = ComputationField.create(Sum, "quantity", name="qty", number_format={"decimal_places": 0})
 
   # Subclass approach
