@@ -1,13 +1,13 @@
 import datetime
 
 from django.db.models import Sum, Q
-from django.http import HttpResponse
 from django.utils.translation import gettext_lazy as _
 
 from slick_reporting.fields import ComputationField
 from slick_reporting.views import ListReportView
 from slick_reporting.views import ReportView, Chart
 from .forms import TotalSalesFilterForm
+from .pdf_export import PDFExportMixin
 from .models import SalesTransaction, Product, MonthlySalesSummary
 
 
@@ -767,17 +767,13 @@ class ProductSalesApexChart(ReportView):
     ]
 
 
-class CustomExportReport(GroupByReport):
+class CustomExportReport(PDFExportMixin, GroupByReport):
+    """Group-by report with a PDF export action and a relabelled CSV export button."""
+
     report_title = _("Custom Export Report")
-    report_description = _("Demonstrates adding custom action (here export_pdf) action alongside the built-ins"
+    report_description = _("Adds a PDF export (WeasyPrint renders the print page) alongside the built-ins. "
                            "Also shows how to customize buttons label and css class")
     export_actions = ["export_pdf"]
-
-    def export_pdf(self, report_data):
-        return HttpResponse(f"Dummy PDF Exported \n {report_data}")
-
-    export_pdf.title = _("Export PDF") # The label for the export action button
-    export_pdf.css_class = "btn btn-secondary" # the button classes
 
     def export_csv(self, report_data):
         return super().export_csv(report_data)

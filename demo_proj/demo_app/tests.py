@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import skipIf
 
 from django.contrib.auth import get_user_model
 from django.db import connection
@@ -12,6 +13,11 @@ from django.utils import timezone
 
 from . import helpers
 from .models import Client, MonthlySalesSummary, Product, ProductCategory, SalesTransaction
+
+try:
+    import weasyprint
+except (ImportError, OSError):  # OSError: WeasyPrint is installed but its system libraries are missing
+    weasyprint = None
 
 ALL_REPORTS = (
     helpers.TUTORIAL + helpers.GROUP_BY + helpers.TIME_SERIES + helpers.CROSSTAB + helpers.PIVOT + helpers.OTHER
@@ -148,6 +154,23 @@ class DemoSanityTests(TestCase):
                 any(v not in (0, "0", None) for v in crosstab_values),
                 f"All crosstab values are zero/empty for {name} — group key lookup is broken",
             )
+
+    def test_custom_export_page_offers_the_pdf_action(self):
+        """The demo report's form shows the "Export PDF" button next to the built-in exports."""
+        response = self.client.get("/custom-export/")
+        self.assertContains(response, 'data-export-parameter="pdf"')
+        self.assertContains(response, "Export PDF")
+
+    @skipIf(weasyprint is None, "WeasyPrint is not installed")
+    def test_custom_export_pdf_is_a_pdf_download(self):
+        """``?_export=pdf`` on the demo report returns its print page rendered to PDF by WeasyPrint."""
+        response = self.client.get(
+            "/custom-export/", data={"start_date": "2024-01-01", "end_date": "2024-12-31", "_export": "pdf"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertEqual(response["Content-Disposition"], 'attachment; filename="Custom Export Report.pdf"')
+        self.assertTrue(b"".join(response.streaming_content).startswith(b"%PDF-"))
 
 
 class DotenvSettingsTests(SimpleTestCase):

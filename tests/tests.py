@@ -729,6 +729,28 @@ class TestView(BaseTestData, TestCase):
         for row in rows:
             self.assertIn(str(row["name"]), content)
 
+    def test_export_without_a_matching_method_renders_the_page(self):
+        """An ``_export`` value with no callable ``export_<value>`` is ignored, ``export_actions`` included."""
+        for export_option in ["unknown", "actions"]:
+            with self.subTest(export_option=export_option):
+                response = self.client.get(reverse("report1"), data={"_export": export_option})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response["Content-Type"], "text/html; charset=utf-8")
+
+    def test_export_method_error_propagates(self):
+        """An AttributeError raised inside a project's export method reaches the caller."""
+
+        class BrokenPDFExport(views.MonthlyProductSales):
+            export_actions = ["export_pdf"]
+
+            def export_pdf(self, report_data):
+                return report_data.missing_attribute
+
+        request = RequestFactory().get("/", data={"_export": "pdf"})
+        request.user = self.user
+        with self.assertRaisesMessage(AttributeError, "missing_attribute"):
+            BrokenPDFExport.as_view()(request)
+
     def test_date_window_in_response(self):
         response = self.client.get(
             reverse("report1"),
