@@ -248,6 +248,23 @@ class GroupByTraversingFieldReport(GroupByReport):
     group_by = "product__product_category"
 
 
+class GroupBySeveralFieldsReport(ReportView):
+    report_model = SalesTransaction
+    report_title = _("Group By Several Fields")
+    report_description = _(
+        "Groups sales by client and product (group_by=['client', 'product']): one row per combination sold. "
+        "Columns are paths that start at a group field."
+    )
+    date_field = "date"
+    group_by = ["client", "product"]
+
+    columns = [
+        "client__name",
+        "product__name",
+        ComputationField.create(method=Sum, field="value", name="value__sum", verbose_name="Total sold $"),
+    ]
+
+
 class GroupByCustomQueryset(ReportView):
     report_model = SalesTransaction
     report_title = _("Group By Custom Queryset")
