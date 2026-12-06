@@ -459,7 +459,8 @@ class ReportGenerator(ReportGeneratorAPI):
         :return:
         """
         if queryset_filters:
-            return queryset_filters[0], queryset_filters[1]
+            q_filters, kw_filters = queryset_filters
+            return [q_filters] if isinstance(q_filters, Q) else list(q_filters or []), kw_filters
 
         if "__" in col_data["crosstab_field"]:
             column_name = col_data["crosstab_field"]
@@ -534,7 +535,7 @@ class ReportGenerator(ReportGeneratorAPI):
                 date_filter.update(self.kwargs_filters)
                 if window == "crosstab" or col_data.get("computation_flag", "") == "crosstab":
                     crosstab_q, kw_filters = col_data["queryset_filters"]
-                    q_filters += [crosstab_q] if isinstance(crosstab_q, Q) else list(crosstab_q or [])
+                    q_filters += crosstab_q
                     date_filter.update(kw_filters)
 
                 report_class.init_preparation(q_filters, date_filter)
