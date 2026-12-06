@@ -8,6 +8,9 @@ All notable changes to this project will be documented in this file.
 
 - **Dependencies**: `pytz` is no longer installed (nothing imports it). The TOON prompt serializer's
   `toon-format==1.1.0` is now the `toon` extra: `pip install "django-slick-reporting[toon]"`.
+- **Exporting to PDF docs**: the export docs replace the placeholder ``export_pdf`` with a working
+  WeasyPrint recipe, ``demo_proj/demo_app/pdf_export.py``, which the demo's Custom Export Report uses.
+  WeasyPrint is a demo requirement only.
 
 ### Fixed
 
@@ -33,12 +36,6 @@ All notable changes to this project will be documented in this file.
   around the ``export_<format>`` call: a bug in a project's exporter returned the report page with
   status 200. An ``_export`` value with no callable ``export_<value>`` still renders the page, and
   ``?_export=actions`` no longer raises ``TypeError``.
-
-### Documentation
-
-- **Exporting to PDF**: the export docs replace the placeholder ``export_pdf`` with a working
-  WeasyPrint recipe, ``demo_proj/demo_app/pdf_export.py``, which the demo's Custom Export Report uses.
-  WeasyPrint is a demo requirement only.
 
 ### Deprecated
 
