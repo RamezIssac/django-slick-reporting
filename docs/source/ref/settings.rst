@@ -49,8 +49,25 @@ Below are the default settings for django-slick-reporting. You can override them
             },
         },
         "CHARTS": {
-            "highcharts": "$.slick_reporting.highcharts.displayChart",
-            "chartjs": "$.slick_reporting.chartjs.displayChart",
+            "highcharts": {
+                "entryPoint": "$.slick_reporting.highcharts.displayChart",
+                "js": (
+                    "https://cdn.jsdelivr.net/npm/highcharts@11/highcharts.js",
+                    "slick_reporting/slick_reporting.highchart.js",
+                ),
+            },
+            "chartsjs": {
+                "entryPoint": "$.slick_reporting.chartsjs.displayChart",
+                "js": ("https://cdn.jsdelivr.net/npm/chart.js", "slick_reporting/slick_reporting.chartsjs.js"),
+            },
+            "apexcharts": {
+                "entryPoint": "$.slick_reporting.apexcharts.displayChart",
+                "js": (
+                    "https://cdn.jsdelivr.net/npm/apexcharts@8",
+                    "slick_reporting/slick_reporting.apexcharts.js",
+                ),
+                "css": {"all": ("https://cdn.jsdelivr.net/npm/apexcharts@8/dist/apexcharts.min.css",)},
+            },
         },
         "MESSAGES": {
             "total": _("Total"),

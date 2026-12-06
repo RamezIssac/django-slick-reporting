@@ -82,6 +82,14 @@ SLICK_REPORTING_SETTINGS_DEFAULT = {
             "entryPoint": "$.slick_reporting.chartsjs.displayChart",
             "js": ("https://cdn.jsdelivr.net/npm/chart.js", "slick_reporting/slick_reporting.chartsjs.js"),
         },
+        "apexcharts": {
+            "entryPoint": "$.slick_reporting.apexcharts.displayChart",
+            "js": (
+                "https://cdn.jsdelivr.net/npm/apexcharts@8",
+                "slick_reporting/slick_reporting.apexcharts.js",
+            ),
+            "css": {"all": ("https://cdn.jsdelivr.net/npm/apexcharts@8/dist/apexcharts.min.css",)},
+        },
     },
     "MESSAGES": {
         "total": _("Total"),
