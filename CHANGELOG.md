@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **Dependencies**: `pytz` is no longer installed (nothing imports it). The TOON prompt serializer's
+  `toon-format==1.1.0` is now the `toon` extra: `pip install "django-slick-reporting[toon]"`.
 - **``ReportView`` passes ``start_date_field_name`` and ``end_date_field_name`` to the generator.** The form used them,
   but the generator filtered on ``date_field``, and a time series view that set only the two names raised
   ``ImproperlyConfigured``. A view that sets them now filters and computes on them, and its figures change.
@@ -49,6 +51,22 @@ All notable changes to this project will be documented in this file.
   checks ``queryset is None``. With both fixes a monthly time-series view request drops from 17
   queries to 10.
 - **Debit/credit balance** (`ComputationField.resolve`): `debit_value or 0 - credit_value or 0` ignored the credit side because of operator precedence; it is now `(debit_value or 0) - (credit_value or 0)`, so `__total__` and `__balance__` subtract credit values.
+- **The wheel no longer installs a top-level ``tests`` package.** ``setup.cfg`` now excludes ``tests``
+  and ``demo_proj`` from ``packages``, and ``slick_reporting.llm.evaluator`` looks up its fixture
+  models through the app registry and no longer imports ``tests.models``.
+- **``ReportGenerator.field_registry_class`` is now used**: string columns in ``columns``,
+  ``time_series_columns`` and ``crosstab_columns`` resolve through it. Before, the attribute was
+  documented but every lookup went to the global ``field_registry``.
+
+### Deprecated
+
+- **``ReportGenerator(show_empty_records=...)``** has had no effect and now emits a
+  ``DeprecationWarning``. The argument will be removed in the next release.
+
+### Removed
+
+- ``slick_reporting.helpers.get_calculation_annotation`` (unused) and the unused ``ReportGenerator``
+  attributes ``_prepared_results`` and ``existing_dependencies``.
 
 
 ## [1.5.1] - 2026-11-18

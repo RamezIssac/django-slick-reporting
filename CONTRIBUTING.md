@@ -2,30 +2,33 @@
 
 ## Mutation testing
 
-Pull requests to `develop` or `master` that change `slick_reporting/**.py` run `.github/workflows/mutation.yml`.
-It mutates only the lines the PR adds or changes (mutmut 2.5.1), runs `python runtests.py` against each mutant and
-posts the mutants, killed and surviving counts, with each survivor's `file:line` and diff, to the job summary and a
-PR comment. It reports only: survivors do not fail the PR.
+Pull requests to `develop` or `master` run `.github/workflows/mutation.yml`. It runs
+[mutmut](https://github.com/boxed/mutmut) (pinned in `tests/requirements-mutation.txt`) on the `slick_reporting/`
+lines the PR changed and measures their coverage (the suite under coverage.py, through pytest-django). It posts the
+mutant counts, the changed-lines coverage, up to 40 survivors (`file:line`, original and mutant) and the changed lines
+no test runs to the job summary and a PR comment. A PR that changes no `slick_reporting/*.py` gets a "nothing to
+mutate" report, and a change that yields no mutants (a docstring edit) gets a one-line "no mutants" report. It reports
+only: survivors and uncovered lines do not fail the PR.
 
-Run the same check locally from the repository root:
+Run the same check locally from the repository root (Python 3.10+):
 
 ```bash
-pip install -r tests/requirements.txt "mutmut[patch]==2.5.1"
-git diff -U0 origin/develop... -- 'slick_reporting/*.py' > /tmp/pr.patch
-mutmut run --use-patch-file /tmp/pr.patch
-python scripts/mutation_report.py /tmp/pr.patch
+pip install -r tests/requirements-mutation.txt
+python scripts/mutate_changed.py origin/develop   # BASE: the branch the PR targets
 ```
 
-The paths and the test runner live in the `[mutmut]` section of `setup.cfg`. `mutmut show <id>` prints one mutant.
+The report prints at the end and stays in `mutants/comment.md`. `mutmut browse` opens the results. The mutmut and
+pytest settings live in `pyproject.toml`.
 
 A survivor is either a missing test or an equivalent mutant (no test can tell it from the original). Mark an
 equivalent mutant with a pragma comment on its line that says why:
 
 ```python
-separator = ", "  # pragma: no mutate: display text, no behaviour reads it
+separator = ", "  # pragma: no mutate, display text, no behaviour reads it
 ```
 
-The pragma skips every mutant on that line.
+Note: put a comma after `no mutate`, not a colon or a space, because mutmut reads a first word `block`, `start` or `end`
+as a pragma mode.
 
 ## Public API surface
 
@@ -44,5 +47,6 @@ python scripts/api_surface.py "$(git merge-base origin/develop HEAD)" HEAD
 
 Both reports go to the job summary and to one PR comment each, replaced on every push. The report job uploads
 `comment.md` as the `pr-comment` artifact, and `.github/workflows/pr-comment.yml` (a `workflow_run` job, which also
-works for fork PRs) posts it. The comment starts with a hidden marker naming the workflow, which picks the comment to replace. `workflow_run` jobs run from
-`develop`, so a change to `pr-comment.yml` takes effect once merged.
+works for fork PRs) posts it. The comment starts with a hidden marker that picks the comment to replace:
+`<!-- mutation-report -->` for mutation testing, written by the script, and one naming the workflow for the API
+surface. `workflow_run` jobs run from `develop`, so a change to `pr-comment.yml` takes effect once merged.

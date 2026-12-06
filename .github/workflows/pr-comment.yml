@@ -23,13 +23,16 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ github.event.workflow_run.id }}
 
-      # One comment per workflow and PR, updated in place on each push.
+      # One comment per marker and PR, updated in place on each push. A report without its own marker
+      # gets one naming the workflow, which also finds the comments posted before the mutation marker.
       - uses: actions/github-script@v7
         with:
           script: |
             const run = context.payload.workflow_run;
-            const marker = `<!-- ${run.name} -->`;
-            const body = `${marker}\n${require('fs').readFileSync('comment.md', 'utf8').slice(0, 65000)}`;
+            const workflowMarker = `<!-- ${run.name} -->`;
+            const text = require('fs').readFileSync('comment.md', 'utf8').slice(0, 65000);
+            const marker = ['<!-- mutation-report -->'].find(m => text.startsWith(m)) ?? workflowMarker;
+            const body = text.startsWith(marker) ? text : `${marker}\n${text}`;
             const { owner, repo } = context.repo;
             const { data: prs } = await github.rest.pulls.list({
               owner, repo, state: 'open', head: `${run.head_repository.owner.login}:${run.head_branch}`,
@@ -39,6 +42,7 @@ jobs:
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner, repo, issue_number: pr.number, per_page: 100,
             });
-            const mine = comments.find(c => c.user.login === 'github-actions[bot]' && c.body?.startsWith(marker));
+            const mine = comments.find(c => c.user.login === 'github-actions[bot]'
+              && [marker, workflowMarker].some(m => c.body?.startsWith(m)));
             if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
             else await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
