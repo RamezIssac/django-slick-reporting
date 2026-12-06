@@ -11,7 +11,6 @@ repos:
     rev: 23.3.0
     hooks:
     - id: black
-      language_version: python3.9
 
 - repo: https://github.com/astral-sh/ruff-pre-commit
   # Ruff version.
