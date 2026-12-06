@@ -115,16 +115,19 @@ objects and a dict of lookups, and ``end_date`` is exclusive. Override it on a g
     class Subscription(models.Model):
         plan = models.CharField(max_length=20)
         start_date = models.DateField()
-        end_date = models.DateField(null=True, blank=True)  # empty while the subscription runs
+        # empty while the subscription runs
+        end_date = models.DateField(null=True, blank=True)
         amount = models.IntegerField()
 
 
-    amount = ComputationField.create(Sum, "amount", name="amount_sum", verbose_name="Amount")
+    amount = ComputationField.create(Sum, "amount", name="amount_sum")
 
 
     class OverlapReportGenerator(ReportGenerator):
         def get_date_filters(self, start_date, end_date, column=None):
-            return [Q(start_date__lt=end_date), Q(end_date__gte=start_date) | Q(end_date__isnull=True)], {}
+            starts_before_end = Q(start_date__lt=end_date)
+            ends_after_start = Q(end_date__gte=start_date) | Q(end_date__isnull=True)
+            return [starts_before_end, ends_after_start], {}
 
 
     class SubscriptionsPerMonth(ReportView):
