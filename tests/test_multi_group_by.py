@@ -113,6 +113,28 @@ class MultiGroupByTest(TestCase):
             [("EG", "Product 1", 0, 64), ("US", "Product 1", 3, 8), ("US", "Product 2", 4, 48)],
         )
 
+    def test_crosstab_in_time_series(self):
+        """Crosstab crossed with a time series splits each combination's month by client."""
+        data = self.report(
+            group_by=["client__country", "product"],
+            columns=["client__country", "product__name"],
+            time_series_pattern="monthly",
+            time_series_columns=["__total__"],
+            crosstab_field="client",
+            crosstab_ids=[self.client_a.pk],
+            crosstab_columns=["__total__"],
+        ).get_report_data()
+        months = ["20240201", "20240301", "20240401"]
+        cells = [f"__total__CT{self.client_a.pk}TS{m}" for m in months] + [f"__total__CT----TS{m}" for m in months]
+        self.assertEqual(
+            {(row["client__country"], row["product__name"]): [row[c] for c in cells] for row in data},
+            {
+                ("EG", "Product 1"): [0, 0, 0, 64, 0, 0],
+                ("US", "Product 1"): [1, 2, 0, 0, 0, 8],
+                ("US", "Product 2"): [4, 0, 0, 0, 16, 32],
+            },
+        )
+
     def test_empty_group_value_keeps_its_row(self):
         """A combination whose group value is NULL is a row of its own, and no total is lost."""
         data = self.report(
