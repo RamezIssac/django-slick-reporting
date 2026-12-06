@@ -349,15 +349,14 @@ class ReportGenerator(ReportGeneratorAPI):
 
     def _set_group_by_field(self):
         """Set `group_by_field` and `group_by_field_attname` for one group field.
-        A list of fields is stored as a tuple and leaves both None."""
+        A list of fields is stored as a tuple and leaves `group_by_field_attname` None."""
+        self.group_by_field_attname = None
         if isinstance(self.group_by, (list, tuple)):
             if self.group_by_custom_querysets:
                 raise ImproperlyConfigured(
                     "group_by with several fields can not be used with group_by_custom_querysets"
                 )
             self.group_by = tuple(self.group_by)
-            self.group_by_field = None
-            self.group_by_field_attname = None
         elif self.group_by:
             try:
                 self.group_by_field = get_field_from_query_text(self.group_by, self.report_model)
@@ -370,9 +369,6 @@ class ReportGenerator(ReportGeneratorAPI):
                 self.group_by_field_attname = self.group_by_field.attname
             else:
                 self.group_by_field_attname = self.group_by
-
-        else:
-            self.group_by_field_attname = None
 
     def _get_fk_group_by_queryset(self, filtered_qs):
         """Return the related-model queryset for a ForeignKey group_by field."""
@@ -468,13 +464,12 @@ class ReportGenerator(ReportGeneratorAPI):
     def _build_precomputed_crosstab_data(self, queryset):
         """Pre-fetch all rows and build the precomputed crosstab lookup dict."""
         filtered_qs = self._apply_precomputed_queryset_options(queryset)
-        group_by = self.group_by if isinstance(self.group_by, tuple) else self.group_by_field_attname
-        group_fields = group_by if isinstance(group_by, tuple) else [group_by]
+        group_fields = self.group_by if isinstance(self.group_by, tuple) else [self.group_by]
         rows = filtered_qs.values(*group_fields, self.crosstab_field, *self.crosstab_columns)
 
         crosstab_values_set = set()
         for row in rows:
-            group_key = ComputationField.get_group_key(row, group_by)
+            group_key = ComputationField.get_group_key(row, self.group_by)
             crosstab_val = str(row[self.crosstab_field])
             crosstab_values_set.add(row[self.crosstab_field])
 

@@ -7,6 +7,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from slick_reporting.generator import ListViewReportGenerator, ReportGenerator
+from slick_reporting.views import ReportView
 
 from .models import Agent, Client, Contact, Product, SimpleSales
 
@@ -115,9 +116,10 @@ class MultiGroupByTest(TestCase):
     def test_empty_group_value_keeps_its_row(self):
         """A combination whose group value is NULL is a row of its own, and no total is lost."""
         data = self.report(
-            group_by=["client__contact", "product"], columns=["client__contact__address", "product__name", "__total__"]
+            group_by=["client__contact", "product"],
+            columns=["client__contact__agent__name", "product__name", "__total__"],
         ).get_report_data()
-        self.assertIn({"client__contact__address": None, "product__name": "Product 1", "__total__": 64}, data)
+        self.assertIn({"client__contact__agent__name": None, "product__name": "Product 1", "__total__": 64}, data)
         self.assertEqual(sum(row["__total__"] for row in data), 127)
 
     def test_list_of_one_field(self):
@@ -128,19 +130,43 @@ class MultiGroupByTest(TestCase):
             [("Client A", 7), ("Client B", 56), ("Client C", 64)],
         )
 
+    def test_field_lookup_keys(self):
+        """A computed field takes a pk of any type for one field, and gives 0 for a combination not in the data."""
+        one_field = self.report(group_by="client", columns=["name", "__total__"]).report_fields_classes["__total__"]
+        self.assertEqual(one_field.do_resolve(self.client_c.pk), 64)
+        several = self.report().report_fields_classes["__total__"]
+        self.assertEqual(several.extract_data(several._cache, (str(self.client_c.pk), str(self.product_2.pk))), [0, 0])
+
+    def test_one_traversing_foreign_key(self):
+        """A string group_by through a foreign key keys its rows by the related object's pk."""
+        data = self.report(group_by="client__contact", columns=["address", "__total__"]).get_report_data()
+        self.assertEqual([(row["address"], row["__total__"]) for row in data], [("Street A", 7), ("Street B", 56)])
+
     def test_invalid_declarations_raise(self):
         """Columns off the group fields, many-valued paths and unsupported combinations raise early."""
         cases = {
-            "column off the group fields": dict(columns=["slug", "__total__"]),
-            "many-valued path": dict(columns=["client__simplesales__value", "__total__"]),
-            "unknown group field": dict(group_by=["client", "nothing"]),
-            "custom querysets": dict(group_by_custom_querysets=[SimpleSales.objects.all()]),
+            "must be one of the group_by fields": dict(columns=["slug", "__total__"]),
+            "crosses the many-valued relation `simplesales`": dict(columns=["client__simplesales__value"]),
+            "Could not find the group_by field: `nothing`": dict(group_by=["client", "nothing"]),
+            "can not be used with group_by_custom_querysets": dict(
+                group_by_custom_querysets=[SimpleSales.objects.all()]
+            ),
+            "Can not find group_by field:slug__name": dict(group_by="slug__name", columns=["__total__"]),
         }
-        for case, kwargs in cases.items():
-            with self.subTest(case), self.assertRaises(ImproperlyConfigured):
+        for message, kwargs in cases.items():
+            with self.subTest(message), self.assertRaisesMessage(ImproperlyConfigured, message):
                 self.report(**kwargs)
-        with self.assertRaises(ImproperlyConfigured):
+        with self.assertRaisesMessage(ImproperlyConfigured, "ListViewReportGenerator does not support group_by"):
             ListViewReportGenerator(report_model=SimpleSales, group_by=["client", "product"], columns=["client"])
+
+    def test_view_class_with_invalid_column_raises(self):
+        """A report view is checked when its class is defined, and the error names the class."""
+        with self.assertRaisesRegex(ImproperlyConfigured, "BadReport.*must be one of the group_by fields"):
+
+            class BadReport(ReportView):
+                report_model = SimpleSales
+                group_by = ["client", "product"]
+                columns = ["slug"]
 
     # Patched here: resolving the real access function caches it (get_callable) and changes later view tests.
     @patch("slick_reporting.views.get_access_function", return_value=lambda view: True)
