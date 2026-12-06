@@ -29,8 +29,14 @@ class TestApexChartsDefaultEngine(SimpleTestCase):
     def test_charts_media_loads_apex_library_wrapper_and_css(self):
         """An ApexCharts chart pulls in the pinned library, the wrapper script and the library css."""
         media = get_charts_media([{"engine_name": "apexcharts"}])
-        self.assertEqual([str(js) for js in media._js], ["https://cdn.jsdelivr.net/npm/apexcharts@8", APEX_WRAPPER])
-        self.assertEqual(media._css, {"all": ["https://cdn.jsdelivr.net/npm/apexcharts@8/dist/apexcharts.min.css"]})
+        self.assertEqual(
+            media.render_js(),
+            [
+                '<script src="https://cdn.jsdelivr.net/npm/apexcharts@8"></script>',
+                f'<script src="/static/{APEX_WRAPPER}"></script>',
+            ],
+        )
+        self.assertIn('href="https://cdn.jsdelivr.net/npm/apexcharts@8/dist/apexcharts.min.css"', str(media))
 
     def test_wrapper_script_is_a_static_file(self):
         """The wrapper ships as a static file of the slick_reporting app."""
