@@ -292,8 +292,6 @@ class ReportGenerator(ReportGeneratorAPI):
 
         self.columns = columns or self.columns or []
         self.group_by = group_by or self.group_by
-        if isinstance(self.group_by, list):
-            self.group_by = tuple(self.group_by)
 
         self.group_by_custom_querysets = group_by_custom_querysets or self.group_by_custom_querysets or []
 
@@ -326,28 +324,7 @@ class ReportGenerator(ReportGeneratorAPI):
 
         # todo validate columns is not empty (if no time series / cross tab)
 
-        if isinstance(self.group_by, tuple):
-            if self.group_by_custom_querysets:
-                raise ImproperlyConfigured(
-                    "group_by with several fields can not be used with group_by_custom_querysets"
-                )
-            self.group_by_field = None
-            self.group_by_field_attname = None
-        elif self.group_by:
-            try:
-                self.group_by_field = get_field_from_query_text(self.group_by, self.report_model)
-
-            except (IndexError, AttributeError):
-                raise ImproperlyConfigured(
-                    f"Can not find group_by field:{self.group_by} in report_model {self.report_model} "
-                )
-            if "__" not in self.group_by:
-                self.group_by_field_attname = self.group_by_field.attname
-            else:
-                self.group_by_field_attname = self.group_by
-
-        else:
-            self.group_by_field_attname = None
+        self._set_group_by_field()
 
         # doc_types = form.get_doc_type_plus_minus_lists()
         doc_types = [], []
@@ -369,6 +346,33 @@ class ReportGenerator(ReportGeneratorAPI):
 
         self.main_queryset = self.prepare_queryset(main_queryset)
         self._prepare_report_dependencies()
+
+    def _set_group_by_field(self):
+        """Set `group_by_field` and `group_by_field_attname` for one group field.
+        A list of fields is stored as a tuple and leaves both None."""
+        if isinstance(self.group_by, (list, tuple)):
+            if self.group_by_custom_querysets:
+                raise ImproperlyConfigured(
+                    "group_by with several fields can not be used with group_by_custom_querysets"
+                )
+            self.group_by = tuple(self.group_by)
+            self.group_by_field = None
+            self.group_by_field_attname = None
+        elif self.group_by:
+            try:
+                self.group_by_field = get_field_from_query_text(self.group_by, self.report_model)
+
+            except (IndexError, AttributeError):
+                raise ImproperlyConfigured(
+                    f"Can not find group_by field:{self.group_by} in report_model {self.report_model} "
+                )
+            if "__" not in self.group_by:
+                self.group_by_field_attname = self.group_by_field.attname
+            else:
+                self.group_by_field_attname = self.group_by
+
+        else:
+            self.group_by_field_attname = None
 
     def _get_fk_group_by_queryset(self, filtered_qs):
         """Return the related-model queryset for a ForeignKey group_by field."""
@@ -578,6 +582,20 @@ class ReportGenerator(ReportGeneratorAPI):
                 return field.attname
         return ""
 
+    def _get_group_by_value(self, obj):
+        """Return the key the computed values of the row `obj` are looked up under, None when not grouped."""
+        if self.group_by_custom_querysets:
+            return str(obj["__index__"])
+        if isinstance(self.group_by, tuple):
+            return ComputationField.get_group_key(obj, self.group_by)
+        if not self.group_by:
+            return None
+        if self.group_by_field.related_model and "__" not in self.group_by:
+            primary_key_name = self.get_primary_key_name(self.group_by_field.related_model)
+        else:
+            primary_key_name = self.group_by_field_attname
+        return str(obj.get(primary_key_name, obj.get("id")))
+
     def _get_record_data(self, obj, columns):
         """
         the function is run for every obj in the main_queryset
@@ -587,21 +605,7 @@ class ReportGenerator(ReportGeneratorAPI):
         """
 
         data = {}
-        group_by_val = None
-        if self.group_by_custom_querysets:
-            group_by_val = str(obj["__index__"])
-
-        elif isinstance(self.group_by, tuple):
-            group_by_val = ComputationField.get_group_key(obj, self.group_by)
-
-        elif self.group_by:
-            if self.group_by_field.related_model and "__" not in self.group_by:
-                primary_key_name = self.get_primary_key_name(self.group_by_field.related_model)
-            else:
-                primary_key_name = self.group_by_field_attname
-
-            column_data = obj.get(primary_key_name, obj.get("id"))
-            group_by_val = str(column_data)
+        group_by_val = self._get_group_by_value(obj)
 
         for window, window_cols in columns:
             for col_data in window_cols:
@@ -790,9 +794,7 @@ class ReportGenerator(ReportGeneratorAPI):
                     f'{f"Container class {container_class}," if container_class else ""}'
                     f'or a computation field, or a database column for the model "{model_to_use}"'
                 )
-        else:
-            if isinstance(group_by, (list, tuple)):
-                ReportGenerator._check_column_follows_group(caller, col, group_by, report_model)
+        ReportGenerator._check_column_follows_group(caller, col, group_by, report_model)
 
         return {
             "name": col,
@@ -804,8 +806,10 @@ class ReportGenerator(ReportGeneratorAPI):
 
     @staticmethod
     def _check_column_follows_group(caller, col, group_by, report_model):
-        """Raise unless `col` is a group field or reaches one value per group through forward relations.
+        """With a list group_by, raise unless `col` is a group field or reaches one value per group through it.
         A many-valued path would split a group into rows that each repeat the group's totals."""
+        if not isinstance(group_by, (list, tuple)):
+            return
         group_field = next((g for g in group_by if col == g or col.startswith(f"{g}__")), None)
         if group_field is None:
             raise ImproperlyConfigured(
