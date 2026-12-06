@@ -149,6 +149,26 @@ class TestPrecomputedCrosstabBasic(PrecomputedCrosstabTestBase):
         self.assertIn("total_salesCT2024_02_01", col_names)
         self.assertIn("total_quantityCT2024_02_01", col_names)
 
+    def test_group_by_several_fields(self):
+        """A list group_by reads each row's precomputed values under the combination of its fields."""
+        model = get_dynamic_model(TABLE_NAME)
+        report = ReportGenerator(
+            report_model=model,
+            group_by=["product_id", "region"],
+            date_field="month",
+            crosstab_field="month",
+            crosstab_columns=["total_sales"],
+            crosstab_precomputed=True,
+            columns=["product_id", "region", "__crosstab__"],
+            start_date=datetime.datetime(2024, 1, 1),
+            end_date=datetime.datetime(2024, 12, 31),
+        )
+        months = ["total_salesCT2024_01_01", "total_salesCT2024_02_01", "total_salesCT2024_03_01"]
+        self.assertEqual(
+            [(row["product_id"], row["region"], *[row[m] for m in months]) for row in report.get_report_data()],
+            [(1, "North", 500, 600, 550), (2, "South", 300, 400, 0)],
+        )
+
 
 class TestPrecomputedCrosstabMetadata(PrecomputedCrosstabTestBase):
     def test_crosstab_metadata_populated(self):

@@ -39,4 +39,5 @@ urlpatterns = [
     path(
         "list-report/", views.SimpleSalesListReport.as_view(), name="list-report"
     ),
+    path("client-product-sales/", views.ClientProductSales.as_view(), name="client-product-sales"),
 ]

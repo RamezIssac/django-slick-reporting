@@ -410,3 +410,18 @@ class ProductClientSalesMatrixwSimpleSales2(ReportGenerator):
 
 class GeneratorClassWithAttrsAs(ReportGenerator):
     columns = ["get_icon", "slug", "name"]
+
+
+class ClientProductTotalBalance(ClientTotalBalance):
+    group_by = ["client", "product"]
+    columns = ["client__name", "product__name", "__balance__", "__total__"]
+
+
+class ClientProductMonthlySeries(ClientSalesMonthlySeries):
+    group_by = ["client", "product"]
+    columns = ["client__name", "product__name"]
+
+
+class ProductCountryClientSalesMatrix(ProductClientSalesMatrix):
+    group_by = ["product", "client__country"]
+    columns = ["product__name", "client__country"]
