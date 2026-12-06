@@ -350,7 +350,7 @@ class ReportGenerator(ReportGeneratorAPI):
     def _set_group_by_field(self):
         """Set `group_by_field` and `group_by_field_attname` for one group field.
         A list of fields is stored as a tuple and leaves `group_by_field_attname` None."""
-        self.group_by_field_attname = None
+        self.group_by_field_attname = None  # pragma: no mutate, nothing reads it for a list or an unset group_by
         if isinstance(self.group_by, (list, tuple)):
             if self.group_by_custom_querysets:
                 raise ImproperlyConfigured(

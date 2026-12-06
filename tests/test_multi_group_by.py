@@ -148,15 +148,15 @@ class MultiGroupByTest(TestCase):
             "must be one of the group_by fields": dict(columns=["slug", "__total__"]),
             "crosses the many-valued relation `simplesales`": dict(columns=["client__simplesales__value"]),
             "Could not find the group_by field: `nothing`": dict(group_by=["client", "nothing"]),
-            "can not be used with group_by_custom_querysets": dict(
+            "^group_by with several fields can not be used with group_by_custom_querysets$": dict(
                 group_by_custom_querysets=[SimpleSales.objects.all()]
             ),
             "Can not find group_by field:slug__name": dict(group_by="slug__name", columns=["__total__"]),
         }
-        for message, kwargs in cases.items():
-            with self.subTest(message), self.assertRaisesMessage(ImproperlyConfigured, message):
+        for pattern, kwargs in cases.items():
+            with self.subTest(pattern), self.assertRaisesRegex(ImproperlyConfigured, pattern):
                 self.report(**kwargs)
-        with self.assertRaisesMessage(ImproperlyConfigured, "ListViewReportGenerator does not support group_by"):
+        with self.assertRaisesRegex(ImproperlyConfigured, "^ListViewReportGenerator does not support group_by with"):
             ListViewReportGenerator(report_model=SimpleSales, group_by=["client", "product"], columns=["client"])
 
     def test_view_class_with_invalid_column_raises(self):
