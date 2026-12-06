@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **A date filter hook for records with a start and an end date** (#113). ``ReportGenerator.get_date_filters(start_date,
+  end_date, column=None)`` returns the ``(q_filters, kwargs_filters)`` for the report rows and for every computation
+  column, time series period and crosstab column. A generator subclass overrides it, for example to count a
+  subscription in every month it overlaps; the docs page "Report on records with a start and an end date" shows it.
+
+### Changed
+
+- **``ReportView`` passes ``start_date_field_name`` and ``end_date_field_name`` to the generator.** The form used them,
+  but the generator filtered on ``date_field``, and a time series view that set only the two names raised
+  ``ImproperlyConfigured``. A view that sets them now filters and computes on them, and its figures change.
+- **A generator with ``start_date_field_name`` / ``end_date_field_name`` and no ``date_field`` filters its rows by
+  date.** The computed columns already did; the rows were selected from the whole table.
+- **The opening balance (``__fb__``, ``__balance__``) cuts on ``start_date_field_name``.** With a start field other than
+  ``date_field`` it raised ``ValueError: Cannot use None as a query value``. A date filter with no ``<start field>__gte``
+  lookup now raises ``ImproperlyConfigured`` naming the lookup.
+
 ### Fixed
 
 - **Report rows use the same date window as the computed figures.** Group-by and list reports selected rows

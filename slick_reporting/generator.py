@@ -407,22 +407,22 @@ class ReportGenerator(ReportGeneratorAPI):
             return end_date.replace(microsecond=0) + datetime.timedelta(seconds=1)
         return end_date + datetime.timedelta(days=1)
 
-    def _get_date_filters(self, start_date, end_date):
-        """Lookups for a date window: ``start_date`` inclusive, ``end_date`` exclusive."""
+    def get_date_filters(self, start_date, end_date, column=None):
+        """Return ``(q_filters, kwargs_filters)`` selecting rows dated ``start_date <= date < end_date``.
+        ``column`` is the computation column being prepared, or None for the report rows.
+        Override it to filter records that carry their own start and end dates."""
         filters = {}
         if self.start_date_field_name:
             filters[f"{self.start_date_field_name}__gte"] = start_date
         if self.end_date_field_name:
             filters[f"{self.end_date_field_name}__lt"] = end_date
-        return filters
+        return [], filters
 
     def _filter_queryset(self, query):
         """Apply the report date window, ``kwargs_filters`` and ``q_filters`` to the queryset."""
-        end_date = self._exclusive_end(self.end_date)
-        filters = self._get_date_filters(self.start_date, end_date) if self.date_field else {}
+        date_q, filters = self.get_date_filters(self.start_date, self._exclusive_end(self.end_date))
         filters.update(self.kwargs_filters)
-        if filters:
-            query = query.filter(**filters)
+        query = query.filter(*date_q, **filters)
         if self.q_filters:
             query = query.filter(*self.q_filters)
         return query
@@ -517,19 +517,21 @@ class ReportGenerator(ReportGeneratorAPI):
                     self.doc_type_minus_list,
                     group_by=self.group_by,
                     report_model=self.report_model,
-                    date_field=self.date_field,
+                    date_field=self.start_date_field_name,
                     queryset=self.queryset,
                     group_by_custom_querysets=self.group_by_custom_querysets,
                 )
 
-                q_filters = None
-                date_filter = self._get_date_filters(
+                q_filters, date_filter = self.get_date_filters(
                     col_data.get("start_date", self.start_date),
                     col_data.get("end_date", self._exclusive_end(self.end_date)),
+                    column=col_data,
                 )
+                q_filters = list(q_filters)
                 date_filter.update(self.kwargs_filters)
                 if window == "crosstab" or col_data.get("computation_flag", "") == "crosstab":
-                    q_filters, kw_filters = col_data["queryset_filters"]
+                    crosstab_q, kw_filters = col_data["queryset_filters"]
+                    q_filters += [crosstab_q] if isinstance(crosstab_q, Q) else list(crosstab_q or [])
                     date_filter.update(kw_filters)
 
                 report_class.init_preparation(q_filters, date_filter)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 from warnings import warn
 
+from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Q, Sum
 from django.template.defaultfilters import date as date_filter
 from django.utils.translation import gettext_lazy as _
@@ -399,8 +400,12 @@ class FirstBalanceField(ComputationField):
     ):
         extra_filters = kwargs_filters or {}
         if self.date_field:
-            from_date_value = extra_filters.get(f"{self.date_field}__gte")
-            extra_filters.pop(f"{self.date_field}__gte", None)
+            from_date_value = extra_filters.pop(f"{self.date_field}__gte", None)
+            if from_date_value is None:
+                raise ImproperlyConfigured(
+                    f"{self.name} computes the balance before the report start and needs a "
+                    f"`{self.date_field}__gte` lookup in the date filters."
+                )
             extra_filters[f"{self.date_field}__lt"] = from_date_value
         return super().prepare(
             q_filters, kwargs_filters, main_queryset, group_by, prevent_group_by, **kwargs
