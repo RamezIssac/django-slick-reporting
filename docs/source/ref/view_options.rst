@@ -216,6 +216,9 @@ end_date_field_name
 -------------------
 The name of the end date field, if not specified, it will default to ``date_field``
 
+A report keeps the rows whose ``start_date_field_name`` is on or after the report start and whose
+``end_date_field_name`` is on or before the report end. For records that run over a period, see :ref:`custom_date_filter`.
+
 
 
 chart_settings
