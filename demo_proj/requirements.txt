@@ -5,3 +5,4 @@ simplejson
 django-crispy-forms
 crispy-bootstrap5
 sentry-sdk==3.0.2
+weasyprint
