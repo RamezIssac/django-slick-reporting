@@ -1,0 +1,23 @@
+{
+  "QA601": {
+    "demo_proj/demo_app/management/commands/evaluate_llm.py::Command._run_checks": 17,
+    "slick_reporting/dynamic_model.py::_make_field": 22,
+    "slick_reporting/dynamic_model.py::get_dynamic_model": 21,
+    "slick_reporting/forms.py::report_form_factory": 30,
+    "slick_reporting/generator.py::ListViewReportGenerator._get_record_data": 31,
+    "slick_reporting/generator.py::ReportGenerator.__init__": 54,
+    "slick_reporting/generator.py::ReportGenerator._get_record_data": 32,
+    "slick_reporting/generator.py::ReportGenerator._get_time_series_dates": 19,
+    "slick_reporting/generator.py::ReportGenerator._prepare_report_dependencies": 33,
+    "slick_reporting/generator.py::ReportGenerator.get_crosstab_parsed_columns": 20,
+    "slick_reporting/generator.py::ReportGenerator.get_time_series_parsed_columns": 16,
+    "slick_reporting/llm/evaluator.py::EvaluationScorer.score_result_values": 20,
+    "slick_reporting/llm/evaluator.py::_bind_numbers_to_labels": 23,
+    "slick_reporting/llm/evaluator.py::_extract_monthly_values": 20,
+    "slick_reporting/llm/evaluator.py::_pair_runs": 17,
+    "slick_reporting/llm/evaluator.py::_plan_filter_matches_product": 18,
+    "slick_reporting/llm/executor.py::prepare_filters": 23,
+    "slick_reporting/llm/toon_data.py::_render_plain_member": 19,
+    "slick_reporting/llm/views.py::AskLLMView.post": 16
+  }
+}
