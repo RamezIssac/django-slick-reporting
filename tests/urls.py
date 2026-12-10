@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import include, path
 from . import views
 
 urlpatterns = [
@@ -38,5 +38,21 @@ urlpatterns = [
     ),
     path(
         "list-report/", views.SimpleSalesListReport.as_view(), name="list-report"
+    ),
+    path("dashboard/", include("slick_reporting.dashboard.urls")),
+    path("builder-hook/", views.BuilderHookReport.as_view(), name="builder-hook"),
+    path(
+        "reports/",
+        include(
+            (
+                [
+                    path("monthly/", views.MonthlyProductSales.as_view(), name="monthly"),
+                    path("unnamed/", views.MonthlyProductSales.as_view()),
+                    path("plain/", views.plain_view, name="plain"),
+                    path("nested/", include(([path("matrix/", views.ProductClientSalesMatrix.as_view(), name="matrix")], "inner"))),
+                ],
+                "reports",
+            )
+        ),
     ),
 ]

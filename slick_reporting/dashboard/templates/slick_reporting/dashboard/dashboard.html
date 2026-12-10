@@ -1,0 +1,11 @@
+{% extends "slick_reporting/dashboard/base.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "Dashboard" %}{% endblock %}
+
+{% block body %}
+<div class="container-fluid py-3">
+    <h2>{% trans "Dashboard" %}</h2>
+    {% include "slick_reporting/dashboard/widgets.html" %}
+</div>
+{% endblock %}

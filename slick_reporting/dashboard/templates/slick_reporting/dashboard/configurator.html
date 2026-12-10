@@ -1,0 +1,141 @@
+{% extends "slick_reporting/dashboard/base.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "Configure Dashboard" %}{% endblock %}
+
+{% block body %}
+<div class="container-fluid py-3">
+    <div class="d-flex align-items-center mb-3 gap-2">
+        <h2 class="mb-0 me-auto">
+            {% if dashboard %}{{ dashboard.name }}{% else %}{% trans "My Dashboard" %}{% endif %}
+        </h2>
+        <a href="{{ dashboard_url }}" class="btn btn-outline-secondary">{% trans "Cancel" %}</a>
+        <button type="button" id="save-dashboard-btn" class="btn btn-primary">
+            <i class="fas fa-save me-1"></i>{% trans "Save dashboard" %}
+        </button>
+    </div>
+
+    <div class="row">
+        <!-- Current dashboard: live preview at real widths -->
+        <div class="col-lg-9 mb-3">
+            <div class="card">
+                <div class="card-header d-flex align-items-center">
+                    <h5 class="card-title mb-0 me-auto">{% trans "Dashboard preview" %}</h5>
+                    <button type="button" class="btn btn-sm btn-primary" id="create-widget-btn">
+                        <i class="fas fa-plus me-1"></i>{% trans "Create widget" %}
+                    </button>
+                </div>
+                <div class="card-body">
+                    <div class="row g-3" id="dashboard-widgets"><!-- rendered by JS --></div>
+                    <div class="text-muted text-center py-4 d-none" id="dashboard-empty">
+                        {% trans "No widgets yet. Create one or add one from the library." %}
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Widget library / palette -->
+        <div class="col-lg-3 mb-3">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="card-title mb-0">{% trans "Widget library" %}</h5>
+                    <small class="text-muted">{% trans "Reusable widgets: add or edit." %}</small>
+                </div>
+                <ul class="list-group list-group-flush" id="widget-palette"><!-- rendered by JS --></ul>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Builder modal -->
+<div class="modal fade" id="widget-builder-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">{% trans "Widget builder" %}</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="builder-widget-id" value="">
+                <div class="mb-3">
+                    <label class="form-label">{% trans "Report" %}</label>
+                    <select class="form-select" id="builder-report-select">
+                        <option value="">{% trans "Choose a report" %}</option>
+                        {% for report in available_reports %}
+                            <option value="{{ report.url_name }}">{{ report.title }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div id="builder-config" class="d-none">
+                    <div class="row">
+                        <div class="col-md-4 mb-3">
+                            <label class="form-label">{% trans "Chart" %}</label>
+                            <select class="form-select" id="builder-chart-select"></select>
+                        </div>
+                        <div class="col-md-4 mb-3">
+                            <label class="form-label">{% trans "Width" %}</label>
+                            <select class="form-select" id="builder-width-select">
+                                <option value="12">{% trans "Full width" %}</option>
+                                <option value="6">{% trans "Half (2 per row)" %}</option>
+                                <option value="4">{% trans "Third (3 per row)" %}</option>
+                                <option value="3">{% trans "Quarter (4 per row)" %}</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4 mb-3">
+                            <label class="form-label">{% trans "Show" %}</label>
+                            <div>
+                                <div class="form-check form-check-inline">
+                                    <input class="form-check-input" type="checkbox" id="builder-display-chart" checked>
+                                    <label class="form-check-label" for="builder-display-chart">{% trans "Chart" %}</label>
+                                </div>
+                                <div class="form-check form-check-inline">
+                                    <input class="form-check-input" type="checkbox" id="builder-display-table">
+                                    <label class="form-check-label" for="builder-display-table">{% trans "Table" %}</label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <fieldset class="border rounded p-3 mb-3">
+                        <legend class="float-none w-auto px-2 fs-6 text-muted">{% trans "Filters" %}</legend>
+                        <div id="builder-filter-form"><!-- report filter form injected here --></div>
+                    </fieldset>
+
+                    <div class="mb-2">
+                        <label class="form-label">{% trans "Widget name" %}</label>
+                        <input type="text" class="form-control" id="builder-widget-name"
+                               placeholder="{% trans 'e.g. Last sales of my top products' %}">
+                    </div>
+                </div>
+                <div id="builder-loading" class="text-center text-muted py-4 d-none">
+                    <i class="fas fa-spinner fa-spin fa-2x"></i>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{% trans "Close" %}</button>
+                <button type="button" class="btn btn-primary" id="builder-save-btn" disabled>
+                    <i class="fas fa-save me-1"></i>{% trans "Save widget" %}
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{{ current_widgets_json|json_script:"dashboard-initial-data" }}
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        SlickDashboard.initConfigurator({
+            builderFormUrl: '{{ builder_form_url }}',
+            savedWidgetUrl: '{{ saved_widget_url }}',
+            saveUrl: '{{ save_url }}',
+            viewUrl: '{{ dashboard_url }}',
+            csrfToken: '{{ csrf_token }}',
+        });
+    });
+</script>
+{% endblock %}

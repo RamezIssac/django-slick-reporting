@@ -4,6 +4,71 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Dashboard app** (`slick_reporting.dashboard`): a dashboard of report widgets stored in the database, a shared
+  default plus optional personal dashboards, a configurator page to build and arrange widgets, and a
+  `{% slick_dashboard %}` tag that renders the user's dashboard in any template, such as the admin index. Widgets render
+  through `get_widget_from_url` and show only for reports the user may view. See the "Dashboard App" topic.
+- **Share a report**: the report form has a Share button that copies the page URL; filtering writes the form values
+  into that URL, and a report page opened with a query string loads with those filters.
+- **`DATATABLE_LANGUAGE` setting**, passed to the DataTables `language` option.
+- **Run reports without a page**: `ReportViewBase.run(request, params)` binds the report form from JSON
+  params (defaults computed at call time), rejects unknown params and returns the full response, or raises
+  `ValidationError` with the form errors. Views declare GET params read outside the form in `extra_params`.
+- **Compact output**: `slick_reporting.helpers.compact_response(full_response, max_rows=None)` returns
+  columns (name, label, normalized type), positional rows, server-side totals over all rows, `row_count`,
+  `truncated` and `date_window`, with Decimal-safe strings and `null` for empty cells.
+- **Declared total columns**: a report's `total_columns` (e.g. `["value"]` on a list report) names the columns
+  totaled over all rows, in `compact_response()` totals and the datatable footer, on top of the summable
+  computation fields. An unknown name raises `ImproperlyConfigured`.
+- **Row limit in the database for list reports**: `run(request, params, max_rows=n)` builds at most `n` rows of
+  a list report and counts and totals all rows in the database; `compact_response()` reports that `row_count`
+  and those totals. The report builds every row when a totaled column is not a numeric database column or the
+  view overrides `filter_results` or `format_row`.
+- **Dynamic reports from a JSON spec**: `slick_reporting.dynamic_report.run_dynamic_report(spec, request,
+  allowed_models=None, excluded_models=DEFAULT_EXCLUDED_MODELS, base_querysets=None)` runs an aggregate, time
+  series, crosstab or list report from the keys of the LLM assistant config, after checking every model and
+  field path against the user's view permission, `allowed_models` (`None` means every model the user may view)
+  and `excluded_models` (default: the `auth` and `sessions` apps). A request with a user is required.
+  `base_querysets={Model: queryset}` scopes the report model's rows and every relation the spec traverses;
+  rows with an empty relation stay, and a reverse or many-to-many path into a scoped model is rejected.
+  `DYNAMIC_REPORT_SPEC_SCHEMA` documents the spec;
+  `describe_dynamic_report_models(request)` lists the usable models and fields. See the
+  "Running Reports Without a Page" topic.
+- **Datatable number formatting**: numeric columns in the datatable can now be displayed
+  with locale-aware thousands separators and configurable decimal places.
+  Raw values are kept in the JSON response so DataTables sorting and footer summation
+  are unaffected; formatting is display-only via a DataTables `render` callback.
+
+  **Global default**: add to Django settings:
+
+  ```python
+  SLICK_REPORTING_SETTINGS = {
+      "NUMBER_FORMAT": {
+          "decimal_places": 2,       # digits after the decimal point
+          "use_locale": True,        # use browser Intl.NumberFormat (recommended)
+          "thousands_separator": ",", # used only when use_locale=False
+      }
+  }
+  ```
+
+  **Per-field override**: passed to `ComputationField.create()` or set as a class
+  attribute on a `ComputationField` subclass. Only the specified keys override the
+  global; omitted keys are inherited:
+
+  ```python
+  # Integer quantity, no decimal places
+  QuantityField = ComputationField.create(Sum, "quantity", name="qty", number_format={"decimal_places": 0})
+
+  # Subclass approach
+  class RevenueField(ComputationField):
+      calculation_method = Sum
+      calculation_field = "value"
+      name = "revenue"
+      number_format = {"decimal_places": 2}
+  ```
+
 ### Changed
 
 - **Dependencies**: `pytz` is no longer installed (nothing imports it). The TOON prompt serializer's
@@ -11,6 +76,15 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- The default end date covers the whole current day (23:59:59), not the moment of the request.
+- CSV exports declare `charset=utf-8`.
+- Datatable footer totals drop floating point noise (`0.1 + 0.2` shows `0.3`).
+- `ListReportView` applies the requested date range. It used the default window whatever dates the
+  form held, and `ListViewReportGenerator` dropped rows dated exactly on the start date.
+- `SLICK_REPORTING_SETTINGS["DEFAULT_START_DATE_TIME"]` and `["DEFAULT_END_DATE_TIME"]` are computed on
+  each read. They kept the dates of the process start.
+- Time-series and crosstab column metadata was missing the ``type`` key, which would
+  silently prevent number formatting from applying to those column types.
 - **Empty ``doc_type_minus_list`` / ``doc_type_plus_list`` no longer run that side unfiltered**: with
   one list set and the other empty, the empty side ran over every row (an expense total with only a
   plus list returned 0 because every row also counted as credit). An empty side now contributes 0.

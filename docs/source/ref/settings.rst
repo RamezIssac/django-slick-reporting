@@ -71,11 +71,13 @@ Below are the default settings for django-slick-reporting. You can override them
 
 * DEFAULT_START_DATE_TIME
 
-    Default date time that would appear on the filter form in the start date
+    Default date time that would appear on the filter form in the start date.
+    Unless you set it, it is computed on each read: the start of the current year.
 
 * DEFAULT_END_DATE_TIME
 
-    Default date time that would appear on the filter form in the end date
+    Default date time that would appear on the filter form in the end date.
+    Unless you set it, it is computed on each read: the end of the current day.
 
 * FONT_AWESOME:
 
@@ -92,6 +94,17 @@ Below are the default settings for django-slick-reporting. You can override them
 * MESSAGES:
 
    The strings used in the front end. You can override them here, it also gives a chance to set and translate them per your requirements.
+
+* NUMBER_FORMAT:
+
+    How the datatable displays numeric columns: ``decimal_places`` (default 2), ``use_locale`` (default True, the
+    browser's number format) and ``thousands_separator`` (default ``","``, used when ``use_locale`` is False).
+    A computation field's ``number_format`` overrides these keys for its columns.
+
+* DATATABLE_LANGUAGE:
+
+    Passed as-is to the DataTables ``language`` option, e.g.
+    ``{"url": "//cdn.datatables.net/plug-ins/1.13.4/i18n/ar.json"}``. Default ``{}``.
 
 * LLM_BACKEND:
 

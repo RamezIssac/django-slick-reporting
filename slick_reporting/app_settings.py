@@ -28,7 +28,7 @@ def get_start_date():
 
 def get_end_date():
     end_date = getattr(settings, "SLICK_REPORTING_DEFAULT_END_DATE", False)
-    return end_date or _get_naive_local_now()
+    return end_date or _get_naive_local_now().replace(hour=23, minute=59, second=59, microsecond=0)
 
 
 SLICK_REPORTING_DEFAULT_START_DATE = lazy(get_start_date, datetime.datetime)()
@@ -88,7 +88,15 @@ SLICK_REPORTING_SETTINGS_DEFAULT = {
         "export_to_csv": _("Export to CSV"),
         "print_report": _("Print"),
     },
+    "NUMBER_FORMAT": {
+        "decimal_places": 2,
+        "use_locale": True,
+        "thousands_separator": ",",
+    },
     "REPORT_VIEW_ACCESS_FUNCTION": "slick_reporting.helpers.user_test_function",
+    # Passed as-is to the DataTables `language` option (https://datatables.net/reference/option/language),
+    # e.g. {"url": "//cdn.datatables.net/plug-ins/1.13.4/i18n/ar.json"}.
+    "DATATABLE_LANGUAGE": {},
     # LLM assistant defaults.  Override via your own SLICK_REPORTING_SETTINGS.
     "LLM_BACKEND": None,
     "LLM_BACKEND_OPTIONS": None,
@@ -100,6 +108,9 @@ SLICK_REPORTING_SETTINGS_DEFAULT = {
 
 def get_slick_reporting_settings():
     slick_settings = SLICK_REPORTING_SETTINGS_DEFAULT.copy()
+    # Computed on each read: a long-running process must not keep the dates of its start.
+    slick_settings["DEFAULT_START_DATE_TIME"] = get_start_date()
+    slick_settings["DEFAULT_END_DATE_TIME"] = get_end_date()
     slick_chart_settings = slick_settings["CHARTS"].copy()
 
     user_settings = getattr(settings, "SLICK_REPORTING_SETTINGS", {})
@@ -118,6 +129,9 @@ def get_slick_reporting_settings():
     slick_chart_settings.update(user_chart_settings)
     slick_settings.update(user_settings)
     slick_settings["CHARTS"] = slick_chart_settings
+
+    user_number_format = user_settings.get("NUMBER_FORMAT", {})
+    slick_settings["NUMBER_FORMAT"] = {**SLICK_REPORTING_SETTINGS_DEFAULT["NUMBER_FORMAT"], **user_number_format}
 
     # slick_settings = {**SLICK_REPORTING_SETTINGS_DEFAULT, **getattr(settings, "SLICK_REPORTING_SETTINGS", {})}
     start_date = getattr(settings, "SLICK_REPORTING_DEFAULT_START_DATE", False)

@@ -1,0 +1,5 @@
+/* Slick Reporting Dashboard: keep charts inside narrow widget columns */
+[data-report-chart] canvas,
+[data-report-chart] svg {
+    max-width: 100%;
+}
