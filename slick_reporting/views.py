@@ -219,11 +219,9 @@ class ReportViewBase(ReportGeneratorAPI, UserPassesTestMixin, FormView):
                 report_data = self.get_report_results()
 
                 export_option = request.GET.get("_export", "")
-                if export_option:
-                    try:
-                        return getattr(self, f"export_{export_option}")(report_data)
-                    except AttributeError:
-                        pass
+                exporter = getattr(self, f"export_{export_option}", None)
+                if export_option and callable(exporter):
+                    return exporter(report_data)
 
                 if request.headers.get("x-requested-with") == "XMLHttpRequest":
                     return self.ajax_render_to_response(report_data)
