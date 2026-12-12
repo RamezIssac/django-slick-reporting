@@ -71,7 +71,9 @@ class ReportGeneratorAPI:
     print_flag = None
 
     group_by = None
-    """The field to use for grouping, if not set then the report is expected to be a sub version of the report model"""
+    """The field to group by, or a list of fields to group on each combination of their values.
+    With a list, database columns are report model paths that start at a group field (`client__name`).
+    If not set, the report is expected to be a sub version of the report model."""
 
     group_by_custom_querysets = None
     """A List of querysets representing different group by options"""
@@ -322,21 +324,7 @@ class ReportGenerator(ReportGeneratorAPI):
 
         # todo validate columns is not empty (if no time series / cross tab)
 
-        if self.group_by:
-            try:
-                self.group_by_field = get_field_from_query_text(self.group_by, self.report_model)
-
-            except (IndexError, AttributeError):
-                raise ImproperlyConfigured(
-                    f"Can not find group_by field:{self.group_by} in report_model {self.report_model} "
-                )
-            if "__" not in self.group_by:
-                self.group_by_field_attname = self.group_by_field.attname
-            else:
-                self.group_by_field_attname = self.group_by
-
-        else:
-            self.group_by_field_attname = None
+        self._set_group_by_field()
 
         # doc_types = form.get_doc_type_plus_minus_lists()
         doc_types = [], []
@@ -359,6 +347,29 @@ class ReportGenerator(ReportGeneratorAPI):
         self.main_queryset = self.prepare_queryset(main_queryset)
         self._prepare_report_dependencies()
 
+    def _set_group_by_field(self):
+        """Set `group_by_field` and `group_by_field_attname` for one group field.
+        A list of fields is stored as a tuple and leaves `group_by_field_attname` None."""
+        self.group_by_field_attname = None  # pragma: no mutate, nothing reads it for a list or an unset group_by
+        if isinstance(self.group_by, (list, tuple)):
+            if self.group_by_custom_querysets:
+                raise ImproperlyConfigured(
+                    "group_by with several fields can not be used with group_by_custom_querysets"
+                )
+            self.group_by = tuple(self.group_by)
+        elif self.group_by:
+            try:
+                self.group_by_field = get_field_from_query_text(self.group_by, self.report_model)
+
+            except (IndexError, AttributeError):
+                raise ImproperlyConfigured(
+                    f"Can not find group_by field:{self.group_by} in report_model {self.report_model} "
+                )
+            if "__" not in self.group_by:
+                self.group_by_field_attname = self.group_by_field.attname
+            else:
+                self.group_by_field_attname = self.group_by
+
     def _get_fk_group_by_queryset(self, filtered_qs):
         """Return the related-model queryset for a ForeignKey group_by field."""
         ids = filtered_qs.values_list(self.group_by_field_attname).distinct()
@@ -370,6 +381,11 @@ class ReportGenerator(ReportGeneratorAPI):
             **{f"{self.group_by_field.target_field.name}__in": ids}
         ).values(*final_fields)
 
+    def _get_multi_group_by_queryset(self, filtered_qs):
+        """Return one row per combination of the group_by fields in the filtered data, with the database columns."""
+        fields = dict.fromkeys([*self.group_by, *self.get_database_columns()])
+        return filtered_qs.values(*fields).distinct().order_by(*self.group_by)
+
     def prepare_queryset(self, queryset):
         if self.crosstab_precomputed:
             self._build_precomputed_crosstab_data(queryset)
@@ -378,6 +394,8 @@ class ReportGenerator(ReportGeneratorAPI):
             if not self.group_by:
                 return [{}]
             filtered_qs = self._apply_queryset_options(queryset)
+            if isinstance(self.group_by, tuple):
+                return self._get_multi_group_by_queryset(filtered_qs)
             if type(self.group_by_field) is ForeignKey:
                 return self._get_fk_group_by_queryset(filtered_qs)
             return filtered_qs.values(self.group_by_field_attname).distinct()
@@ -386,6 +404,8 @@ class ReportGenerator(ReportGeneratorAPI):
             return [{"__index__": i} for i, v in enumerate(self.group_by_custom_querysets)]
         elif self.group_by:
             main_queryset = self._apply_queryset_options(queryset)
+            if isinstance(self.group_by, tuple):
+                return self._get_multi_group_by_queryset(main_queryset)
             if type(self.group_by_field) is ForeignKey:
                 return self._get_fk_group_by_queryset(main_queryset)
             else:
@@ -444,11 +464,12 @@ class ReportGenerator(ReportGeneratorAPI):
     def _build_precomputed_crosstab_data(self, queryset):
         """Pre-fetch all rows and build the precomputed crosstab lookup dict."""
         filtered_qs = self._apply_precomputed_queryset_options(queryset)
-        rows = filtered_qs.values(self.group_by_field_attname, self.crosstab_field, *self.crosstab_columns)
+        group_fields = self.group_by if isinstance(self.group_by, tuple) else [self.group_by]
+        rows = filtered_qs.values(*group_fields, self.crosstab_field, *self.crosstab_columns)
 
         crosstab_values_set = set()
         for row in rows:
-            group_key = str(row[self.group_by_field_attname])
+            group_key = ComputationField.get_group_key(row, self.group_by)
             crosstab_val = str(row[self.crosstab_field])
             crosstab_values_set.add(row[self.crosstab_field])
 
@@ -556,6 +577,20 @@ class ReportGenerator(ReportGeneratorAPI):
                 return field.attname
         return ""
 
+    def _get_group_by_value(self, obj):
+        """Return the key the computed values of the row `obj` are looked up under, None when not grouped."""
+        if self.group_by_custom_querysets:
+            return str(obj["__index__"])
+        if isinstance(self.group_by, tuple):
+            return ComputationField.get_group_key(obj, self.group_by)
+        if not self.group_by:
+            return None
+        if self.group_by_field.related_model and "__" not in self.group_by:
+            primary_key_name = self.get_primary_key_name(self.group_by_field.related_model)
+        else:
+            primary_key_name = self.group_by_field_attname
+        return str(obj.get(primary_key_name, obj.get("id")))
+
     def _get_record_data(self, obj, columns):
         """
         the function is run for every obj in the main_queryset
@@ -565,18 +600,7 @@ class ReportGenerator(ReportGeneratorAPI):
         """
 
         data = {}
-        group_by_val = None
-        if self.group_by_custom_querysets:
-            group_by_val = str(obj["__index__"])
-
-        elif self.group_by:
-            if self.group_by_field.related_model and "__" not in self.group_by:
-                primary_key_name = self.get_primary_key_name(self.group_by_field.related_model)
-            else:
-                primary_key_name = self.group_by_field_attname
-
-            column_data = obj.get(primary_key_name, obj.get("id"))
-            group_by_val = str(column_data)
+        group_by_val = self._get_group_by_value(obj)
 
         for window, window_cols in columns:
             for col_data in window_cols:
@@ -686,6 +710,16 @@ class ReportGenerator(ReportGeneratorAPI):
     def _get_group_by_model(caller, group_by, report_model):
         if not group_by:
             return None
+        if isinstance(group_by, (list, tuple)):
+            for name in group_by:
+                try:
+                    get_field_from_query_text(name, report_model)
+                except (FieldDoesNotExist, AttributeError):
+                    raise ImproperlyConfigured(
+                        f"ReportView {caller}: Could not find the group_by field: `{name}` in "
+                        f"report_model: `{report_model}`"
+                    )
+            return report_model
         group_by_name = group_by.split("__")[0]
         group_by_field = next((x for x in report_model._meta.get_fields() if x.name == group_by_name), None)
         if group_by_field is None:
@@ -755,6 +789,7 @@ class ReportGenerator(ReportGeneratorAPI):
                     f'{f"Container class {container_class}," if container_class else ""}'
                     f'or a computation field, or a database column for the model "{model_to_use}"'
                 )
+        ReportGenerator._check_column_follows_group(caller, col, group_by, report_model)
 
         return {
             "name": col,
@@ -763,6 +798,27 @@ class ReportGenerator(ReportGeneratorAPI):
             "ref": field,
             "type": "choice" if field.choices else field.get_internal_type(),
         }
+
+    @staticmethod
+    def _check_column_follows_group(caller, col, group_by, report_model):
+        """With a list group_by, raise unless `col` is a group field or reaches one value per group through it.
+        A many-valued path would split a group into rows that each repeat the group's totals."""
+        if not isinstance(group_by, (list, tuple)):
+            return
+        group_field = next((g for g in group_by if col == g or col.startswith(f"{g}__")), None)
+        if group_field is None:
+            raise ImproperlyConfigured(
+                f"ReportView {caller}: column `{col}` must be one of the group_by fields {list(group_by)} "
+                f"or a path that starts at one of them"
+            )
+        model = get_field_from_query_text(group_field, report_model).related_model
+        for name in col[len(group_field) :].split("__")[1:]:
+            field = model._meta.get_field(name)
+            if field.one_to_many or field.many_to_many:
+                raise ImproperlyConfigured(
+                    f"ReportView {caller}: column `{col}` crosses the many-valued relation `{name}`"
+                )
+            model = field.related_model
 
     def _parse(self):
         self.parsed_columns = self.check_columns(
@@ -1162,6 +1218,8 @@ class ReportGenerator(ReportGeneratorAPI):
 
 class ListViewReportGenerator(ReportGenerator):
     def prepare_queryset(self, queryset):
+        if isinstance(self.group_by, tuple):
+            raise ImproperlyConfigured("ListViewReportGenerator does not support group_by with several fields")
         return self._apply_queryset_options(queryset, self.get_database_columns())
 
     def _apply_queryset_options(self, query, fields=None):

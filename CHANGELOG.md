@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **``group_by`` accepts a list of fields**: ``group_by = ["client", "product"]`` gives one row per combination of
+  values, with group-by, time series, crosstab and precomputed crosstab reports, and the same number of queries as
+  one field. Columns are report model paths that start at a group field (``client__name``). Custom computation
+  fields receive the combination as a tuple in ``current_pk``; ``ComputationField.get_group_key()`` builds that key.
+  A string ``group_by`` is unchanged.
+
 ### Changed
 
 - **Dependencies**: `pytz` is no longer installed (nothing imports it). The TOON prompt serializer's

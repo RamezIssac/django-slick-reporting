@@ -69,6 +69,41 @@ Example:
         group_by = "product__product_category"  # Note the traversing
 
 
+.. _group_by_several_fields_topic:
+
+Group by several fields
+-----------------------
+
+``group_by`` can be a list of fields. The report then has one row per combination of their values found in the
+filtered data, ordered by those fields, and every computation field is computed per combination.
+
+.. code-block:: python
+
+    class ClientProductSales(ReportView):
+        report_model = SalesTransaction
+        date_field = "date"
+        group_by = ["client", "product"]
+
+        columns = [
+            "client__name",
+            "product__name",
+            ComputationField.create(Sum, "value", name="value__sum", verbose_name=_("Total sold $")),
+        ]
+
+Each item in the list can be a field on the report model or a traversing field (``"client__country"``).
+A combination whose value is empty (a null foreign key) is a row of its own.
+
+Note: name database columns as report model paths that start at a group field (``client__name``), not as fields of
+one group model (``name``), because a list has no single group model. A column that starts elsewhere, or that crosses
+a one-to-many or many-to-many relation, raises ``ImproperlyConfigured``.
+
+Time series and crosstab columns work as with one field: each period or crosstab id holds the value of the
+combination. The number of queries is the same as with one field: one for the rows, and one per computation field
+per time series period or crosstab column.
+
+Custom computation fields receive the combination as a tuple of strings in ``current_pk``; see
+:ref:`computation_field_group_key`.
+
 .. _group_by_custom_querysets_topic:
 
 Group by custom querysets
