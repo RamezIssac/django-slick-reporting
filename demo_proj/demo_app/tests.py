@@ -215,3 +215,9 @@ class DotenvSettingsTests(SimpleTestCase):
             "print(c.is_active(), o['environment'], o['release'], o['data_collection']['user_info'])"
         )
         self.assertEqual(self.import_settings_probe(os.devnull, sentry_env, probe=probe), "True staging abc123 False")
+
+    def test_sentry_environment_defaults_to_production(self):
+        """Without SENTRY_ENVIRONMENT the SDK reports the production environment."""
+        probe = "import sentry_sdk; print(sentry_sdk.get_client().options['environment'])"
+        sentry_env = {"SENTRY_DSN": "https://key@errors.example.com/1", "SENTRY_ENVIRONMENT": ""}
+        self.assertEqual(self.import_settings_probe(os.devnull, sentry_env, probe=probe), "production")

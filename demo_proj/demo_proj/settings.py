@@ -218,7 +218,7 @@ if SENTRY_DSN:
 
     sentry_sdk.init(
         dsn=SENTRY_DSN,
-        environment=os.getenv("SENTRY_ENVIRONMENT", "production"),  # pragma: no mutate
+        environment=os.getenv("SENTRY_ENVIRONMENT") or "production",
         release=os.getenv("SENTRY_RELEASE") or None,  # pragma: no mutate
         data_collection={"user_info": False},
     )
