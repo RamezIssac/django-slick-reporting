@@ -159,7 +159,8 @@ class DotenvSettingsTests(SimpleTestCase):
 
     PROBE_VAR = "SLICK_DEMO_DOTENV_PROBE"
 
-    def import_settings_probe(self, dotenv_path, extra_environ=None):
+    def import_settings_probe(self, dotenv_path, extra_environ=None, probe=None):
+        """Import demo_proj.settings in a fresh interpreter and return what `probe` prints."""
         demo_dir = Path(__file__).resolve().parent.parent  # the manage.py directory
         env = os.environ.copy()
         env.pop(self.PROBE_VAR, None)
@@ -169,7 +170,8 @@ class DotenvSettingsTests(SimpleTestCase):
             [
                 sys.executable,
                 "-c",
-                f"import os; import demo_proj.settings; print(os.environ.get('{self.PROBE_VAR}', ''))",
+                "import os, sys; import demo_proj.settings; "
+                + (probe or f"print(os.environ.get('{self.PROBE_VAR}', ''))"),
             ],
             cwd=demo_dir,
             env=env,
@@ -195,3 +197,27 @@ class DotenvSettingsTests(SimpleTestCase):
                 self.import_settings_probe(env_file, {self.PROBE_VAR: "from-operator-env"}),
                 "from-operator-env",
             )
+
+    def test_empty_sentry_dsn_loads_no_sdk(self):
+        """An empty SENTRY_DSN leaves sentry_sdk unimported and uninitialised."""
+        probe = "print('sentry_sdk' in sys.modules)"
+        self.assertEqual(self.import_settings_probe(os.devnull, {"SENTRY_DSN": ""}, probe=probe), "False")
+
+    def test_sentry_dsn_initialises_sdk_from_env(self):
+        """A SENTRY_DSN starts the SDK with the environment and release from the env, user info off."""
+        sentry_env = {
+            "SENTRY_DSN": "https://key@errors.example.com/1",
+            "SENTRY_ENVIRONMENT": "staging",
+            "SENTRY_RELEASE": "abc123",
+        }
+        probe = (
+            "import sentry_sdk; c = sentry_sdk.get_client(); o = c.options; "
+            "print(c.is_active(), o['environment'], o['release'], o['data_collection']['user_info'])"
+        )
+        self.assertEqual(self.import_settings_probe(os.devnull, sentry_env, probe=probe), "True staging abc123 False")
+
+    def test_sentry_environment_defaults_to_production(self):
+        """Without SENTRY_ENVIRONMENT the SDK reports the production environment."""
+        probe = "import sentry_sdk; print(sentry_sdk.get_client().options['environment'])"
+        sentry_env = {"SENTRY_DSN": "https://key@errors.example.com/1", "SENTRY_ENVIRONMENT": ""}
+        self.assertEqual(self.import_settings_probe(os.devnull, sentry_env, probe=probe), "production")

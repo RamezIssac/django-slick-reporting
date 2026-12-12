@@ -209,3 +209,16 @@ SLICK_REPORTING_SETTINGS = {
 
 STATIC_ROOT = os.getenv("STATIC_ROOT", BASE_DIR / "collected_static")
 MEDIA_ROOT = os.getenv("MEDIA_ROOT", str(BASE_DIR / "media"))
+
+# Error reporting: the deploy writes SENTRY_DSN, SENTRY_ENVIRONMENT and SENTRY_RELEASE into .env.
+# An empty DSN loads no SDK.
+SENTRY_DSN = os.getenv("SENTRY_DSN", "")
+if SENTRY_DSN:
+    import sentry_sdk
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        environment=os.getenv("SENTRY_ENVIRONMENT") or "production",
+        release=os.getenv("SENTRY_RELEASE") or None,  # pragma: no mutate
+        data_collection={"user_info": False},
+    )
