@@ -219,6 +219,69 @@ Example:
 
 
 
+.. _custom_date_filter:
+
+Report on records with a start and an end date
+----------------------------------------------
+A report keeps the rows whose start date field is on or after the report start and whose end date field is on or
+before the report end. Records that run over a period, such as subscriptions with an empty end date while they run,
+need a different rule: a record counts in every window it overlaps.
+
+``ReportGenerator.get_date_filters(start_date, end_date, column=None)`` builds the date filter for the report rows
+and for every computation column, including each time series period and crosstab column. It returns a list of ``Q``
+objects and a dict of lookups, and ``end_date`` is exclusive. Override it on a generator subclass and set
+``report_generator_class`` on the view:
+
+.. code-block:: python
+
+    from django.db import models
+    from django.db.models import Q, Sum
+
+    from slick_reporting.fields import ComputationField
+    from slick_reporting.generator import ReportGenerator
+    from slick_reporting.views import ReportView
+
+
+    class Subscription(models.Model):
+        plan = models.CharField(max_length=20)
+        start_date = models.DateField()
+        # empty while the subscription runs
+        end_date = models.DateField(null=True, blank=True)
+        amount = models.IntegerField()
+
+
+    amount = ComputationField.create(Sum, "amount", name="amount_sum")
+
+
+    class OverlapReportGenerator(ReportGenerator):
+        def get_date_filters(self, start_date, end_date, column=None):
+            starts_before_end = Q(start_date__lt=end_date)
+            ends_after_start = Q(end_date__gte=start_date) | Q(end_date__isnull=True)
+            return [starts_before_end, ends_after_start], {}
+
+
+    class SubscriptionsPerMonth(ReportView):
+        report_model = Subscription
+        report_generator_class = OverlapReportGenerator
+        start_date_field_name = "start_date"
+        end_date_field_name = "end_date"
+        group_by = "plan"
+        columns = ["plan", amount]
+        time_series_pattern = "monthly"
+        time_series_columns = [amount]
+
+A subscription from March 10 to May 20 counts in March, April and May, and one with an empty end date counts in every
+month from its start. The monthly columns show what runs in each month and do not add up to the ``amount_sum``
+column.
+
+``column`` is ``None`` for the report rows. For a computation column it is the parsed column: its ``name``, its
+``ref`` (the ``ComputationField`` class) and, in a time series, the period's ``start_date`` and ``end_date``.
+
+Note: return the ``<start field>__gte`` lookup in the dict for a report with an opening balance column (``__fb__``,
+``__balance__``) and not only ``Q`` objects, because the opening balance moves that lookup to before the report
+start and raises ``ImproperlyConfigured`` without it.
+
+
 .. _time_series_options:
 
 Time Series Options

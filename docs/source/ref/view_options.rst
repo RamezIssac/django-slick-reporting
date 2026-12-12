@@ -201,7 +201,12 @@ The callable should accept the following arguments
 date_field
 ----------
 
-The date field to be used in filtering and computing
+The date field to be used in filtering and computing.
+Both ends are inclusive: a report covers rows from ``start_date`` up to and including the second shown in ``end_date``.
+The filter form's end date defaults to the end of today (23:59:59); a date typed without a time becomes 23:59:59 of that
+day, and a typed time is kept as typed (00:00 means midnight). In code, a ``date`` as ``end_date`` covers that whole day
+and a ``datetime`` covers up to and including that second. Time series periods stop at the report end, and each row
+counts in exactly one period.
 
 start_date_field_name
 ---------------------
@@ -210,6 +215,9 @@ The name of the start date field, if not specified, it will default to what set 
 end_date_field_name
 -------------------
 The name of the end date field, if not specified, it will default to ``date_field``
+
+A report keeps the rows whose ``start_date_field_name`` is on or after the report start and whose
+``end_date_field_name`` is on or before the report end. For records that run over a period, see :ref:`custom_date_filter`.
 
 
 
