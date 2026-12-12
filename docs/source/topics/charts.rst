@@ -9,7 +9,7 @@ The chart configurations are:
 
 * title: the Chart title. Defaults to the `report_title`.
 * type: A string. Examples are pie, bar, line, etc ...
-* engine_name: A string, default to the ReportView ``chart_engine`` attribute, then to the ``SLICK_REPORTING_SETTINGS.DEFAULT_CHARTS_ENGINE``.
+* engine_name: A string, default to the ReportView ``chart_engine`` attribute, then to the ``SLICK_REPORTING_DEFAULT_CHARTS_ENGINE`` setting.
 * data_source: string, the field name containing the numbers we want to plot.
 * title_source: string, the field name containing labels of the data_source
 * plot_total: if True the chart will plot the total of the columns. Useful with time series and crosstab reports.
@@ -62,80 +62,73 @@ Then in your template `product_sales_report.html` add the javascript function sp
 
             {% endblock %}
 
-Adding a new charting engine
-----------------------------
+Built-in chart engines
+----------------------
 
-In the following part we will add some Apex charts to the demo app to demonstrate how you can add your own charting engine to slick reporting.
+Three engines ship with slick reporting. Pick one per report with ``chart_engine``, or for the whole project with
+the ``SLICK_REPORTING_DEFAULT_CHARTS_ENGINE`` Django setting (``"highcharts"`` by default).
 
-#. We need to add the new chart Engine to the settings. Note that the css and js are specified and handled like Django's ``Form.Media``
+==================  ===============================================  =================================================
+``chart_engine``    Library                                          Wrapper script
+==================  ===============================================  =================================================
+``"highcharts"``    `Highcharts <https://www.highcharts.com/>`_ 11   ``slick_reporting/slick_reporting.highchart.js``
+``"chartsjs"``      `Chart.js <https://www.chartjs.org/>`_           ``slick_reporting/slick_reporting.chartsjs.js``
+``"apexcharts"``    `ApexCharts <https://apexcharts.com/>`_ 8        ``slick_reporting/slick_reporting.apexcharts.js``
+==================  ===============================================  =================================================
 
 .. code-block:: python
 
-    SLICK_REPORTING_SETTINGS = {
-        "CHARTS": {
-            "apexcharts": {
-                "entryPoint": "DisplayApexPieChart",
-                "js": (
-                    "https://cdn.jsdelivr.net/npm/apexcharts",
-                    "js_file_for_apex_chart.js",  # this file contains the entryPoint function and is responsible
-                    # for compiling the data and rendering the chart
-                ),
-                "css": {
-                    "all": "https://cdn.jsdelivr.net/npm/apexcharts/dist/apexcharts.min.css"
-                },
-            }
-        },
-    }
+    class ProductSalesApexChart(ReportView):
+        report_model = SalesTransaction
+        date_field = "date"
+        group_by = "product"
+        chart_engine = "apexcharts"
+        columns = ["name", ComputationField.create(Sum, "value", name="value__sum", verbose_name="Total sold $")]
+        chart_settings = [
+            Chart("Total sold $", Chart.PIE, data_source=["value__sum"], title_source=["name"]),
+            Chart("Total sold $", Chart.COLUMN, data_source=["value__sum"], title_source=["name"]),
+        ]
 
-#. Add the entry point function to the javascript file `js_file_for_apex_chart.js` in this example.
+The ApexCharts wrapper draws ``bar`` charts horizontally and ``column`` charts vertically, as Highcharts does.
 
-It can look something like this:
+Each engine is an entry in ``SLICK_REPORTING_SETTINGS["CHARTS"]``. A project entry with the same name replaces the
+built-in one.
 
-.. code-block:: javascript
+Adding a new charting engine
+----------------------------
 
-    let chart = null;
-    function DisplayApexPieChart(data, $elem, chartOptions) {
-        // Where:
-        // data: is the ajax response coming from server
-        // $elem: is the jquery element where the chart should be rendered
-       // chartOptions: is the relevant chart dictionary/object in your ReportView chart_settings
+Any other charting library plugs in through the same entry: one setting and one script.
 
-            let legendAndSeries = $.slick_reporting.chartsjs.getGroupByLabelAndSeries(data, chartOptions);
-            // `getGroupByLabelAndSeries` is a helper function that will return an object with two keys: labels and series
+#. Add the engine to the settings. The css and js are handled like Django's ``Form.Media``.
 
-            let options = {}
-            if (chartOptions.type === "pie") {
-                options = {
-                    series: legendAndSeries.series,
-                    chart: {
-                        type: "pie",
-                        height: 350
-                    },
-                    labels: legendAndSeries.labels,
-                };
-            } else {
-                options = {
-                    chart: {
-                        type: 'bar'
-                    },
-                    series: [{
-                        name: 'Sales',
-                        data: legendAndSeries.series
-                    }],
-                    xaxis: {
-                        categories: legendAndSeries.labels,
-                    }
-                }
-            }
+   .. code-block:: python
 
-            try {
-                // destroy old chart, if any
-                chart.destroy();
-            } catch (e) {
-                // do nothing
-            }
+       SLICK_REPORTING_SETTINGS = {
+           "CHARTS": {
+               "mycharts": {
+                   "entryPoint": "displayMyChart",
+                   "js": (
+                       "https://cdn.example.com/mycharts.min.js",
+                       "js_file_for_my_chart.js",  # holds the entryPoint function, compiles the data and renders the chart
+                   ),
+                   "css": {"all": ("https://cdn.example.com/mycharts.min.css",)},
+               }
+           },
+       }
 
-            chart = new ApexCharts($elem[0], options);
-            chart.render();
-    }
+#. Write the entry point function in ``js_file_for_my_chart.js``.
+   It receives the report response (columnar: one array of values per column), the jQuery element to draw in,
+   and the chart's settings.
 
+   .. code-block:: javascript
+
+       function displayMyChart(data, $elem, chartOptions) {
+           let titles = data.data[chartOptions.title_source[0]];
+           let values = data.data[chartOptions.data_source[0]];
+           // draw `values` labelled by `titles` with your library inside $elem[0]
+       }
+
+#. Set ``chart_engine = "mycharts"`` on the report.
+
+``slick_reporting/slick_reporting.apexcharts.js`` is a complete wrapper to start from: it covers group-by,
+time series and crosstab reports, ``plot_total`` and ``stacking``.

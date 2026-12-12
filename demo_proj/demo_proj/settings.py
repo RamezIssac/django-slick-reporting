@@ -173,13 +173,6 @@ LOGGING = {
 }
 
 SLICK_REPORTING_SETTINGS = {
-    "CHARTS": {
-        "apexcharts": {
-            "entryPoint": "DisplayApexPieChart",
-            "js": ("https://cdn.jsdelivr.net/npm/apexcharts", "slick_reporting/slick_reporting.chartsjs.js"),
-            "css": {"all": ("https://cdn.jsdelivr.net/npm/apexcharts/dist/apexcharts.min.css",)},
-        },
-    },
     # "Ask the data" assistant, powered by OpenRouter (https://openrouter.ai)
     # using a free-tier model. Put your key in the OPENROUTER_API_KEY env var
     # (never in this file). Override the model via SLICK_REPORTING_LLM_MODEL;

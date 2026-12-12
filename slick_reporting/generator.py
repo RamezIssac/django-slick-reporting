@@ -24,7 +24,7 @@ class Chart:
     data_source: list
     title_source: list
     plot_total: bool = False
-    stacking: bool = False  # only for highcharts
+    stacking: bool = False
     engine: str = ""
     entryPoint: str = ""
     COLUMN = "column"
