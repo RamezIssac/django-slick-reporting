@@ -823,7 +823,7 @@ class ReportGenerator(ReportGeneratorAPI):
             "type": "choice" if field.choices else field.get_internal_type(),
         }
 
-    @staticmethod
+    @staticmethod  # pragma: no mutate, called through the class only
     def _check_column_follows_group(caller, col, group_by, report_model):
         """With a list group_by, raise unless `col` is a group field or reaches one value per group through it.
         A many-valued path would split a group into rows that each repeat the group's totals."""

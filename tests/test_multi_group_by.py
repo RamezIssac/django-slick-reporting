@@ -1,4 +1,5 @@
 import datetime
+import re
 from unittest.mock import patch
 
 from django.core.exceptions import ImproperlyConfigured
@@ -166,14 +167,21 @@ class MultiGroupByTest(TestCase):
 
     def test_invalid_declarations_raise(self):
         """Columns off the group fields, many-valued paths and unsupported combinations raise early."""
+        model = re.escape(str(SimpleSales))
         cases = {
-            "must be one of the group_by fields": dict(columns=["slug", "__total__"]),
-            "crosses the many-valued relation `simplesales`": dict(columns=["client__simplesales__value"]),
-            "Could not find the group_by field: `nothing`": dict(group_by=["client", "nothing"]),
+            r"^ReportView .*: column `slug` must be one of the group_by fields \['client', 'product'\] "
+            r"or a path that starts at one of them$": dict(columns=["slug", "__total__"]),
+            r"^ReportView .*: column `client__simplesales__value` "
+            r"crosses the many-valued relation `simplesales`$": dict(columns=["client__simplesales__value"]),
+            rf"^ReportView .*: Could not find the group_by field: `nothing` in report_model: `{model}`$": dict(
+                group_by=["client", "nothing"]
+            ),
             "^group_by with several fields can not be used with group_by_custom_querysets$": dict(
                 group_by_custom_querysets=[SimpleSales.objects.all()]
             ),
-            "Can not find group_by field:slug__name": dict(group_by="slug__name", columns=["__total__"]),
+            rf"^Can not find group_by field:slug__name in report_model {model} $": dict(
+                group_by="slug__name", columns=["__total__"]
+            ),
         }
         for pattern, kwargs in cases.items():
             with self.subTest(pattern), self.assertRaisesRegex(ImproperlyConfigured, pattern):
