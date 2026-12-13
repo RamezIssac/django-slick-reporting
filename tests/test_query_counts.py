@@ -37,6 +37,28 @@ class ReportQueryCountTest(BaseTestData, TestCase):
             data = report.get_report_data()
         self.assertEqual(len(data), 1)
 
+    def test_group_by_several_fields(self):
+        # same as test_group_by: the rows stay 1 query, each field groups on both columns in its 1 query
+        with self.assertNumQueries(4):
+            data = report_generators.ClientProductTotalBalance().get_report_data()
+        self.assertEqual(len(data), 3)
+
+    def test_time_series_group_by_several_fields(self):
+        # same as test_time_series: 1 client-product rows + 3 months x 5
+        with self.assertNumQueries(16):
+            report = report_generators.ClientProductMonthlySeries(start_date=self.start_date, end_date=self.end_date)
+            data = report.get_report_data()
+        self.assertEqual(len(data), 3)
+
+    def test_crosstab_group_by_several_fields(self):
+        # same as test_crosstab: 1 product-country rows + 3 columns (2 ids, remainder) x 1 (__total__)
+        with self.assertNumQueries(4):
+            report = report_generators.ProductCountryClientSalesMatrix(
+                crosstab_ids=[self.client1.pk, self.client2.pk], start_date=self.start_date, end_date=self.end_date
+            )
+            data = report.get_report_data()
+        self.assertEqual(len(data), 1)
+
     # Patched here: resolving the real access function caches it (get_callable) and changes later view tests.
     @patch("slick_reporting.views.get_access_function", return_value=lambda view: True)
     def test_view_json(self, _):

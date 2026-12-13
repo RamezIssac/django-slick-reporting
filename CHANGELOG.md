@@ -21,6 +21,11 @@ All notable changes to this project will be documented in this file.
   returns the ``(q_filters, kwargs_filters)`` for the report rows and for every computation column, time series period
   and crosstab column. A generator subclass overrides it; the docs page "Report on records with a start and an end
   date" shows both.
+- **``group_by`` accepts a list of fields**: ``group_by = ["client", "product"]`` gives one row per combination of
+  values, with group-by, time series, crosstab and precomputed crosstab reports, and the same number of queries as
+  one field. Columns are report model paths that start at a group field (``client__name``). Custom computation
+  fields receive the combination as a tuple in ``current_pk``; ``ComputationField.get_group_key()`` builds that key.
+  A string ``group_by`` is unchanged.
 
 ### Changed
 
