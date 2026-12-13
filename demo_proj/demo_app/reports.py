@@ -724,9 +724,8 @@ class HighChartExample(TimeSeriesReport):
 class ProductSalesApexChart(ReportView):
     report_title = _("Product Sales Apex Charts")
     report_description = _(
-        "ApexCharts isn't a built-in engine like Highcharts/Chart.js — this report shows how to plug in "
-        "any JS charting library as a custom chart_engine (registered in SLICK_REPORTING_SETTINGS['CHARTS']), "
-        "with a custom JS entry point (displayChartCustomEntryPoint) for fully bespoke chart initialisation.")
+        "ApexCharts is a built-in engine next to Highcharts and Chart.js: set chart_engine='apexcharts'. "
+        "The last chart uses a custom JS entry point (displayChartCustomEntryPoint) for bespoke chart code.")
     report_model = SalesTransaction
     date_field = "date"
     group_by = "product"
@@ -754,6 +753,12 @@ class ProductSalesApexChart(ReportView):
         Chart(
             "Total sold $",
             type="bar",
+            data_source=["value__sum"],
+            title_source=["name"],
+        ),
+        Chart(
+            "Total sold $",
+            type="column",
             data_source=["value__sum"],
             title_source=["name"],
         ),
