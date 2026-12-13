@@ -949,47 +949,40 @@ class ReportGenerator(ReportGeneratorAPI):
         return self.time_series_custom_dates or []
 
     def _get_time_series_dates(self, series=None, start_date=None, end_date=None):
+        """Return the ``(start, exclusive end)`` periods of the ``series`` pattern over the report window."""
         from dateutil.relativedelta import relativedelta
 
         series = series or self.time_series_pattern
+        if not series:
+            return []
+        if series == "custom":
+            return self.get_custom_time_series_dates()
+        time_delta = {
+            "daily": datetime.timedelta(days=1),
+            "weekly": relativedelta(weeks=1),
+            "bi-weekly": relativedelta(weeks=2),
+            "monthly": relativedelta(months=1),
+            "quarterly": relativedelta(months=3),
+            "semiannually": relativedelta(months=6),
+            "annually": relativedelta(years=1),
+        }.get(series)
+        if time_delta is None:
+            raise NotImplementedError(f'"{series}" is not implemented for time_series_pattern')
+
         start_date = start_date or self.start_date
-        last_instant = end_date or self.end_date
-        end_date = self._exclusive_end(last_instant)
-        # A period reaching a datetime end's own second takes that second, no one-second period follows it.
-        if isinstance(last_instant, datetime.datetime):
-            last_instant = last_instant.replace(microsecond=0)
-        else:
-            last_instant = end_date
+        end_date = self._exclusive_end(end_date or self.end_date)
+        # A datetime end's own second joins the period reaching it, no one-second period follows.
+        last_boundary = (
+            end_date - datetime.timedelta(seconds=1) if isinstance(end_date, datetime.datetime) else end_date
+        )
         _values = []
-
-        if series:
-            if series == "daily":
-                time_delta = datetime.timedelta(days=1)
-            elif series == "weekly":
-                time_delta = relativedelta(weeks=1)
-            elif series == "bi-weekly":
-                time_delta = relativedelta(weeks=2)
-            elif series == "monthly":
-                time_delta = relativedelta(months=1)
-            elif series == "quarterly":
-                time_delta = relativedelta(months=3)
-            elif series == "semiannually":
-                time_delta = relativedelta(months=6)
-            elif series == "annually":
-                time_delta = relativedelta(years=1)
-            elif series == "custom":
-                return self.get_custom_time_series_dates()
-            else:
-                raise NotImplementedError(f'"{series}" is not implemented for time_series_pattern')
-
-            done = False
-
-            while not done:
-                to_date = start_date + time_delta
-                if to_date >= last_instant:
-                    to_date, done = end_date, True
-                _values.append((start_date, to_date))
-                start_date = to_date
+        done = False
+        while not done:
+            to_date = start_date + time_delta
+            if to_date >= last_boundary:
+                to_date, done = end_date, True
+            _values.append((start_date, to_date))
+            start_date = to_date
         return _values
 
     def get_crosstab_parsed_columns(self):
