@@ -284,19 +284,24 @@ class TestInclusiveEndDate(TestCase):
         self.assertEqual(len(names), len(set(names)), names)
 
     def test_every_pattern_ends_on_a_boundary_without_a_one_second_period(self):
-        for pattern, end_date, count in (
-            ("daily", utc(2020, 1, 5), 4),
-            ("weekly", utc(2020, 1, 15), 2),
-            ("bi-weekly", utc(2020, 1, 29), 2),
-            ("monthly", utc(2020, 4, 1), 3),
-            ("quarterly", utc(2021, 1, 1), 4),
-            ("semiannually", utc(2021, 1, 1), 2),
-            ("annually", utc(2021, 1, 1), 1),
+        for pattern, end_date, count, first_end in (
+            ("daily", utc(2020, 1, 5), 4, utc(2020, 1, 2)),
+            ("weekly", utc(2020, 1, 15), 2, utc(2020, 1, 8)),
+            ("bi-weekly", utc(2020, 1, 29), 2, utc(2020, 1, 15)),
+            ("monthly", utc(2020, 4, 1), 3, utc(2020, 2, 1)),
+            ("quarterly", utc(2021, 1, 1), 4, utc(2020, 4, 1)),
+            ("semiannually", utc(2021, 1, 1), 2, utc(2020, 7, 1)),
+            ("annually", utc(2022, 1, 1), 2, utc(2021, 1, 1)),
         ):
             with self.subTest(pattern):
                 dates = self.get_report(end_date)._get_time_series_dates(pattern)
                 self.assertEqual(len(dates), count, dates)
+                self.assertEqual(dates[0][1], first_end)
                 self.assertEqual(dates[-1][1], end_date + datetime.timedelta(seconds=1))
+
+    def test_end_one_second_past_a_boundary_keeps_its_own_period(self):
+        dates = self.get_report(utc(2020, 4, 1, 0, 0, 1))._get_time_series_dates()
+        self.assertEqual(dates[-2:], [(utc(2020, 3, 1), utc(2020, 4, 1)), (utc(2020, 4, 1), utc(2020, 4, 1, 0, 0, 2))])
 
     def test_window_of_one_instant_keeps_its_period(self):
         report = self.get_report(utc(2020, 1, 1))

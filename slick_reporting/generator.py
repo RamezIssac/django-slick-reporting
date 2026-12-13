@@ -976,13 +976,10 @@ class ReportGenerator(ReportGeneratorAPI):
             end_date - datetime.timedelta(seconds=1) if isinstance(end_date, datetime.datetime) else end_date
         )
         _values = []
-        done = False
-        while not done:
-            to_date = start_date + time_delta
-            if to_date >= last_boundary:
-                to_date, done = end_date, True
-            _values.append((start_date, to_date))
-            start_date = to_date
+        while start_date + time_delta < last_boundary:
+            _values.append((start_date, start_date + time_delta))
+            start_date += time_delta
+        _values.append((start_date, end_date))
         return _values
 
     def get_crosstab_parsed_columns(self):
