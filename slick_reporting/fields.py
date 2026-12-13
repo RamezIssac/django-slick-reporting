@@ -403,8 +403,8 @@ class FirstBalanceField(ComputationField):
             from_date_value = extra_filters.pop(f"{self.date_field}__gte", None)
             if from_date_value is None:
                 raise ImproperlyConfigured(
-                    f"{self.name} computes the balance before the report start and needs a "
-                    f"`{self.date_field}__gte` lookup in the date filters."
+                    f"{self.name} computes the balance before the report start from a `{self.date_field}__gte` "
+                    f"date lookup, which the containment date_filter provides."
                 )
             extra_filters[f"{self.date_field}__lt"] = from_date_value
         return super().prepare(

@@ -114,6 +114,9 @@ class ReportViewBase(ReportGeneratorAPI, UserPassesTestMixin, FormView):
 
     report_generator_class = ReportGenerator
 
+    date_filter = None
+    """The generator's ``date_filter`` rule when None, else "containment" or "overlap"."""
+
     base_model = None
 
     chart_settings = None
@@ -381,6 +384,7 @@ class ReportViewBase(ReportGeneratorAPI, UserPassesTestMixin, FormView):
             date_field=self.date_field,
             start_date_field_name=self.start_date_field_name,
             end_date_field_name=self.end_date_field_name,
+            date_filter=self.date_filter,
             main_queryset=queryset,
             print_flag=for_print,
             limit_records=self.limit_records,
@@ -585,6 +589,7 @@ class SlickReportingListViewMixin(ReportViewBase):
             date_field=self.date_field,
             start_date_field_name=self.start_date_field_name,
             end_date_field_name=self.end_date_field_name,
+            date_filter=self.date_filter,
             main_queryset=queryset,
             print_flag=for_print,
             limit_records=self.limit_records,

@@ -21,6 +21,7 @@ ReportGenerator
     .. rubric:: Below are the attrs and the hook for date filtering
     .. autoattribute:: start_date_field_name
     .. autoattribute:: end_date_field_name
+    .. autoattribute:: date_filter
     .. automethod:: get_date_filters
 
     .. rubric:: Below are the needed attrs and methods for time series manipulation

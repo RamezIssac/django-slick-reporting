@@ -4,16 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+> **Note on reports with a start and an end date field:** a report that sets ``start_date_field_name`` and
+> ``end_date_field_name`` counts a record in a period only when it starts and ends inside that period, and this stays
+> the default. ``date_filter = "overlap"`` counts the record in every period it is active.
+
 ### Added
 
 - **ApexCharts is a built-in chart engine** next to Highcharts and Chart.js: set ``chart_engine = "apexcharts"``.
   The wrapper, ``slick_reporting/slick_reporting.apexcharts.js``, draws group-by, time series and crosstab reports
   as pie, bar, column, line and area charts, with ``plot_total`` and ``stacking``. A project ``CHARTS["apexcharts"]``
   entry still replaces the built-in one.
-- **A date filter hook for records with a start and an end date** (#113). ``ReportGenerator.get_date_filters(start_date,
-  end_date, column=None)`` returns the ``(q_filters, kwargs_filters)`` for the report rows and for every computation
-  column, time series period and crosstab column. A generator subclass overrides it, for example to count a
-  subscription in every month it overlaps; the docs page "Report on records with a start and an end date" shows it.
+- **A ``date_filter`` option for records with a start and an end date** (#113). ``date_filter = "overlap"`` on a
+  ``ReportView`` or a ``ReportGenerator`` counts a record in every period it is active, and an empty end date means it
+  still runs. ``"containment"`` is the default, and any other value raises ``ImproperlyConfigured``.
+- **A date filter hook for other rules.** ``ReportGenerator.get_date_filters(start_date, end_date, column=None)``
+  returns the ``(q_filters, kwargs_filters)`` for the report rows and for every computation column, time series period
+  and crosstab column. A generator subclass overrides it; the docs page "Report on records with a start and an end
+  date" shows both.
 
 ### Changed
 
@@ -26,7 +33,7 @@ All notable changes to this project will be documented in this file.
   date.** The computed columns already did; the rows were selected from the whole table.
 - **The opening balance (``__fb__``, ``__balance__``) cuts on ``start_date_field_name``.** With a start field other than
   ``date_field`` it raised ``ValueError: Cannot use None as a query value``. A date filter with no ``<start field>__gte``
-  lookup now raises ``ImproperlyConfigured`` naming the lookup.
+  lookup, such as ``date_filter = "overlap"``, now raises ``ImproperlyConfigured`` naming the lookup.
 
 ### Fixed
 

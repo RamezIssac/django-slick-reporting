@@ -68,6 +68,10 @@ class ReportGeneratorAPI:
     end_date_field_name = None
     """If set, the report will use this field to filter the end date, default to date_field"""
 
+    date_filter = "containment"
+    """How the start and end date fields select a record: "containment" counts it in a period only when it starts and
+    ends inside it, "overlap" counts it in every period it is active (an empty end date means it still runs)."""
+
     print_flag = None
 
     group_by = None
@@ -195,6 +199,7 @@ class ReportGenerator(ReportGeneratorAPI):
         start_date_field_name=None,
         end_date_field_name=None,
         table_name=None,
+        date_filter=None,
     ):
         """
 
@@ -261,6 +266,7 @@ class ReportGenerator(ReportGeneratorAPI):
 
         self.start_date_field_name = self.start_date_field_name or start_date_field_name or self.date_field
         self.end_date_field_name = self.end_date_field_name or end_date_field_name or self.date_field
+        self.date_filter = self._resolve_date_filter(date_filter)
 
         self.q_filters = q_filters or []
         self.kwargs_filters = kwargs_filters or {}
@@ -410,15 +416,28 @@ class ReportGenerator(ReportGeneratorAPI):
             return end_date.replace(microsecond=0) + datetime.timedelta(seconds=1)
         return end_date + datetime.timedelta(days=1)
 
+    def _resolve_date_filter(self, date_filter):
+        """Return the ``date_filter`` rule, an argument overriding the class attribute; raise for an unusable one."""
+        rule = self.date_filter if date_filter is None else date_filter
+        if rule not in ("containment", "overlap"):
+            raise ImproperlyConfigured(f'date_filter must be "containment" or "overlap", got {rule!r}')
+        if rule == "overlap" and not (self.start_date_field_name and self.end_date_field_name):
+            raise ImproperlyConfigured("date_filter 'overlap' needs start_date_field_name and end_date_field_name")
+        return rule
+
     def get_date_filters(self, start_date, end_date, column=None):
-        """Return ``(q_filters, kwargs_filters)`` selecting rows dated ``start_date <= date < end_date``.
-        ``column`` is the computation column being prepared, or None for the report rows.
-        Override it to filter records that carry their own start and end dates."""
+        """Return ``(q_filters, kwargs_filters)`` selecting the records ``date_filter`` counts from ``start_date`` up
+        to the exclusive ``end_date``. ``column`` is the computation column being prepared, or None for the report
+        rows. Override it for a rule of your own."""
+        start, end = self.start_date_field_name, self.end_date_field_name
+        if self.date_filter == "overlap":
+            active_at_start = Q(**{f"{end}__gte": start_date}) | Q(**{f"{end}__isnull": True})
+            return [Q(**{f"{start}__lt": end_date}), active_at_start], {}
         filters = {}
-        if self.start_date_field_name:
-            filters[f"{self.start_date_field_name}__gte"] = start_date
-        if self.end_date_field_name:
-            filters[f"{self.end_date_field_name}__lt"] = end_date
+        if start:
+            filters[f"{start}__gte"] = start_date
+        if end:
+            filters[f"{end}__lt"] = end_date
         return [], filters
 
     def _filter_queryset(self, query):
@@ -526,19 +545,19 @@ class ReportGenerator(ReportGeneratorAPI):
                     group_by_custom_querysets=self.group_by_custom_querysets,
                 )
 
-                q_filters, date_filter = self.get_date_filters(
+                q_filters, kwargs_filters = self.get_date_filters(
                     col_data.get("start_date", self.start_date),
                     col_data.get("end_date", self._exclusive_end(self.end_date)),
                     column=col_data,
                 )
                 q_filters = list(q_filters)
-                date_filter.update(self.kwargs_filters)
+                kwargs_filters.update(self.kwargs_filters)
                 if window == "crosstab" or col_data.get("computation_flag", "") == "crosstab":
                     crosstab_q, kw_filters = col_data["queryset_filters"]
                     q_filters += crosstab_q
-                    date_filter.update(kw_filters)
+                    kwargs_filters.update(kw_filters)
 
-                report_class.init_preparation(q_filters, date_filter)
+                report_class.init_preparation(q_filters, kwargs_filters)
                 self.report_fields_classes[name] = report_class
 
     # @staticmethod
