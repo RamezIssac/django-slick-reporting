@@ -1,14 +1,19 @@
 import datetime
+import json
 from unittest.mock import patch
 
-from django.db.models import Q
-from django.test import RequestFactory, TestCase
+from django.contrib.auth.models import User
+from django.db.models import Count, Q
+from django.test import RequestFactory, TestCase, override_settings
+from django.utils import timezone
 
 from slick_reporting import app_settings
+from slick_reporting.fields import ComputationField
 from slick_reporting.forms import report_form_factory
 from slick_reporting.generator import ListViewReportGenerator, ReportGenerator
+from slick_reporting.views import ReportView
 
-from .models import Client, Product, SimpleSales, UserJoined
+from .models import Client, Order, Product, SimpleSales, UserJoined
 from .views import SimpleSalesListReport
 
 START = datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc)
@@ -283,3 +288,66 @@ class TestEndDateFormField(TestCase):
     def test_typed_midnight_stays_midnight(self):
         form = self.get_form("2020-12-31 00:00")
         self.assertEqual(form.get_end_date().strftime("%Y-%m-%d %H:%M:%S"), "2020-12-31 00:00:00")
+
+
+ROW_COUNT = ComputationField.create(Count, "id", name="row_count")
+
+
+class JoinedPerUserReport(ReportView):
+    """A group-by report over a DateField."""
+
+    report_model = UserJoined
+    date_field = "date_joined"
+    group_by = "username"
+    columns = ["username", ROW_COUNT]
+
+
+class OrdersPerClientReport(ReportView):
+    """A group-by report over a DateTimeField."""
+
+    report_model = Order
+    date_field = "date_placed"
+    group_by = "client"
+    columns = ["name", ROW_COUNT]
+
+
+class TestDefaultDatesFollowTheClock(TestCase):
+    """A server process started on an earlier day still defaults the report to today and counts today's rows."""
+
+    today = datetime.datetime(2031, 6, 15, 10, 0)
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_superuser("viewer")
+
+    def get(self, view_class, data=None, **headers):
+        """Call the view as a superuser."""
+        request = RequestFactory().get("/", data, **headers)
+        request.user = self.user
+        return view_class.as_view()(request)
+
+    def load_with_default_dates(self, view_class):
+        """Render the form, then load the report JSON with the dates the form shows, as the page does."""
+        with patch("slick_reporting.app_settings._get_naive_local_now", return_value=self.today):
+            form = self.get(view_class).context_data["form"]
+            dates = {name: form[name].value() for name in ("start_date", "end_date")}
+            response = self.get(view_class, dates, HTTP_X_REQUESTED_WITH="XMLHttpRequest")
+        self.assertEqual(dates["end_date"], datetime.datetime(2031, 6, 15, 23, 59, 59))
+        return json.loads(response.content)["data"]
+
+    def test_date_field_row_created_today_counts(self):
+        UserJoined.objects.create(username="today", date_joined=self.today.date())
+        data = self.load_with_default_dates(JoinedPerUserReport)
+        self.assertEqual(data["row_count"], [1])
+
+    def test_datetime_field_row_created_today_counts(self):
+        client = Client.objects.create(name="today")
+        Order.objects.create(client=client, date_placed=timezone.make_aware(self.today))
+        data = self.load_with_default_dates(OrdersPerClientReport)
+        self.assertEqual(data["row_count"], [1])
+
+    def test_project_set_default_stays_fixed(self):
+        fixed = datetime.datetime(2020, 12, 31, 18, 0)
+        project_settings = override_settings(SLICK_REPORTING_SETTINGS={"DEFAULT_END_DATE_TIME": fixed})
+        with project_settings, patch("slick_reporting.app_settings._get_naive_local_now", return_value=self.today):
+            self.assertEqual(app_settings.SLICK_REPORTING_SETTINGS["DEFAULT_END_DATE_TIME"], fixed)
