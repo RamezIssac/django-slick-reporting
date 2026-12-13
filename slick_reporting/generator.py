@@ -895,7 +895,7 @@ class ReportGenerator(ReportGeneratorAPI):
         cols = self.time_series_columns or []
         series = self._get_time_series_dates(self.time_series_pattern)
 
-        previous_day = None
+        previous_day = None  # pragma: no mutate
         for index, dt in enumerate(series):
             day = dt[1].strftime("%Y%m%d")
             # A period ending on the same day as the one before it is named down to the second.
