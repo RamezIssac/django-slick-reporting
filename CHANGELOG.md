@@ -64,6 +64,10 @@ All notable changes to this project will be documented in this file.
   2024-01-01 to ``datetime(2024, 4, 1)`` built a fourth period for the single second 2024-04-01 00:00:00, named
   ``__total__TS20240401`` like March, and its 0 replaced March's figure. That second now belongs to the last real
   period, for every generated pattern and for time series crosstab columns.
+- **Time series columns have unique names when the end date has a time on a period boundary day.** A daily series
+  ending ``datetime(2020, 1, 5, 15, 0)`` named the January 4 and the partial January 5 periods both
+  ``__total__TS20200105``, and the second replaced the first. A period that ends on the same day as the period before
+  it is now named to the second (``__total__TS20200105150001``); every other column keeps its ``%Y%m%d`` name.
 - **List reports apply ``q_filters``** (``ListViewReportGenerator`` ignored them).
 - **Generator method columns on list reports** are called as ``method(obj, row)``; they raised
   ``TypeError`` before.

@@ -895,7 +895,12 @@ class ReportGenerator(ReportGeneratorAPI):
         cols = self.time_series_columns or []
         series = self._get_time_series_dates(self.time_series_pattern)
 
+        previous_day = None
         for index, dt in enumerate(series):
+            day = dt[1].strftime("%Y%m%d")
+            # A period ending on the same day as the one before it is named down to the second.
+            suffix = "TS" + (dt[1].strftime("%Y%m%d%H%M%S") if day == previous_day else day)
+            previous_day = day
             for col in cols:
                 magic_field_class = None
 
@@ -906,7 +911,7 @@ class ReportGenerator(ReportGeneratorAPI):
 
                 _values.append(
                     {
-                        "name": magic_field_class.name + "TS" + dt[1].strftime("%Y%m%d"),
+                        "name": magic_field_class.name + suffix,
                         "original_name": magic_field_class.name,
                         "verbose_name": self.get_time_series_field_verbose_name(magic_field_class, dt, index, series),
                         "ref": magic_field_class,
@@ -921,7 +926,7 @@ class ReportGenerator(ReportGeneratorAPI):
             if self._crosstab_parsed_columns:
                 for parsed_col in self._crosstab_parsed_columns:
                     parsed_col = parsed_col.copy()
-                    parsed_col["name"] = parsed_col["name"] + "TS" + dt[1].strftime("%Y%m%d")
+                    parsed_col["name"] = parsed_col["name"] + suffix
                     parsed_col["start_date"] = dt[0]
                     parsed_col["end_date"] = dt[1]
                     _values.append(parsed_col)

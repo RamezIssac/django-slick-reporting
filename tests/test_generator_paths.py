@@ -207,13 +207,13 @@ class TestInclusiveEndDate(TestCase):
             )
         UserJoined.objects.create(username="last-day", date_joined=datetime.date(2020, 12, 31))
 
-    def get_report(self, end_date, **kwargs):
+    def get_report(self, end_date, time_series_pattern="monthly", **kwargs):
         return ReportGenerator(
             report_model=SimpleSales,
             date_field="doc_date",
             group_by="client",
             columns=["name", "__total__", "__time_series__"],
-            time_series_pattern="monthly",
+            time_series_pattern=time_series_pattern,
             time_series_columns=["__total__"],
             start_date=utc(2020, 1, 1),
             end_date=end_date,
@@ -302,6 +302,34 @@ class TestInclusiveEndDate(TestCase):
     def test_end_one_second_past_a_boundary_keeps_its_own_period(self):
         dates = self.get_report(utc(2020, 4, 1, 0, 0, 1))._get_time_series_dates()
         self.assertEqual(dates[-2:], [(utc(2020, 3, 1), utc(2020, 4, 1)), (utc(2020, 4, 1), utc(2020, 4, 1, 0, 0, 2))])
+
+    def get_names_and_buckets(self, report):
+        """Return the time series column names and the figures by column name for the first row."""
+        row = report.get_report_data()[0]
+        names = [col["name"] for col in report.get_time_series_parsed_columns()]
+        return names, {name: row[name] for name in names}
+
+    def test_typed_end_time_on_a_daily_boundary_names_the_last_period_to_the_second(self):
+        report = self.get_report(utc(2020, 2, 1, 15), time_series_pattern="daily")
+        names, buckets = self.get_names_and_buckets(report)
+        self.assertEqual(names[-2:], ["__total__TS20200201", "__total__TS20200201150001"])
+        self.assertEqual(buckets["__total__TS20200201"], 1)
+        self.assertEqual(buckets["__total__TS20200201150001"], 10)
+
+    def test_typed_end_time_on_a_monthly_boundary_keeps_the_previous_month(self):
+        names, buckets = self.get_names_and_buckets(self.get_report(utc(2020, 2, 1, 15)))
+        self.assertEqual(names, ["__total__TS20200201", "__total__TS20200201150001"])
+        self.assertEqual(list(buckets.values()), [1, 10])
+
+    def test_crosstab_on_a_typed_end_time_has_unique_columns(self):
+        report = self.get_report(
+            utc(2020, 2, 1, 15),
+            crosstab_field="product",
+            crosstab_columns=["__total__"],
+            crosstab_compute_remainder=False,
+        )
+        names = [col["name"] for col in report.get_time_series_parsed_columns()]
+        self.assertEqual(len(names), len(set(names)), names)
 
     def test_window_of_one_instant_keeps_its_period(self):
         report = self.get_report(utc(2020, 1, 1))
