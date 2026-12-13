@@ -1,0 +1,7 @@
+# qa-exceptions.toml: the one place a function is allowed past a qa-gates gate. Every field is required.
+
+[[exception]]
+function = "slick_reporting/generator.py::ReportGenerator.__init__"
+rule = "PLR0917"
+reason = "Public constructor taking every report option, passed by keyword from ReportView; its 31 positional parameters predate qa-gates. Making them keyword-only breaks positional callers and needs a deprecation release."
+date = 2026-12-13

@@ -216,6 +216,13 @@ end_date_field_name
 -------------------
 The name of the end date field, if not specified, it will default to ``date_field``
 
+date_filter
+-----------
+How ``start_date_field_name`` and ``end_date_field_name`` select a record for the report and for each time series
+period. ``"containment"``, the default, counts a record in a period only when it starts and ends inside it.
+``"overlap"`` counts it in every period it is active, and an empty end date means it still runs. Left as ``None``, the
+view uses the rule of its ``report_generator_class``. See :ref:`custom_date_filter`.
+
 
 
 chart_settings
