@@ -902,13 +902,7 @@ class ReportGenerator(ReportGeneratorAPI):
             suffix = "TS" + (dt[1].strftime("%Y%m%d%H%M%S") if day == previous_day else day)
             previous_day = day
             for col in cols:
-                magic_field_class = None
-
-                if isinstance(col, str):
-                    magic_field_class = self.field_registry_class.get_field_by_name(col)
-                elif issubclass(col, ComputationField):
-                    magic_field_class = col
-
+                magic_field_class = self.field_registry_class.get_field_by_name(col) if isinstance(col, str) else col
                 _values.append(
                     {
                         "name": magic_field_class.name + suffix,
@@ -923,13 +917,12 @@ class ReportGenerator(ReportGeneratorAPI):
                 )
 
             # append the crosstab fields, if they exist, on the time_series
-            if self._crosstab_parsed_columns:
-                for parsed_col in self._crosstab_parsed_columns:
-                    parsed_col = parsed_col.copy()
-                    parsed_col["name"] = parsed_col["name"] + suffix
-                    parsed_col["start_date"] = dt[0]
-                    parsed_col["end_date"] = dt[1]
-                    _values.append(parsed_col)
+            for parsed_col in self._crosstab_parsed_columns or []:
+                parsed_col = parsed_col.copy()
+                parsed_col["name"] = parsed_col["name"] + suffix
+                parsed_col["start_date"] = dt[0]
+                parsed_col["end_date"] = dt[1]
+                _values.append(parsed_col)
 
         return _values
 
