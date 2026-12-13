@@ -69,6 +69,10 @@ Our ReportView can have the following group_by options:
                 # OR
                 # group_by = 'client__country' a traversing foreign key field
                 # group_by = 'client__gender' a traversing  choice field
+                # group_by = ["client", "product"] one row per client and product combination
+
+With a list, the columns are report model paths that start at a group field. Refer to
+:ref:`group_by_several_fields_topic`.
 
 
 
