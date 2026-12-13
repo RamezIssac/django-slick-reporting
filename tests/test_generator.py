@@ -191,7 +191,7 @@ class GeneratorReportStructureTest(BaseTestData, TestCase):
         self.assertEqual(len(dates), 1, len(dates))
         self.assertIsNotNone(report.get_time_series_field_verbose_name(TotalReportField, dates[0], 0, dates))
 
-        with self.assertRaisesMessage(NotImplementedError, '"each_spring" is not implemented for time_series_pattern'):
+        with self.assertRaisesRegex(NotImplementedError, '^"each_spring" is not implemented for time_series_pattern$'):
             report._get_time_series_dates("each_spring")
 
     def test_time_series_custom_pattern(self):
