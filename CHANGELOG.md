@@ -34,6 +34,9 @@ All notable changes to this project will be documented in this file.
 - **The opening balance (``__fb__``, ``__balance__``) cuts on ``start_date_field_name``.** With a start field other than
   ``date_field`` it raised ``ValueError: Cannot use None as a query value``. A date filter with no ``<start field>__gte``
   lookup, such as ``date_filter = "overlap"``, now raises ``ImproperlyConfigured`` naming the lookup.
+- **Exporting to PDF docs**: the export docs replace the placeholder ``export_pdf`` with a working
+  WeasyPrint recipe, ``demo_proj/demo_app/pdf_export.py``, which the demo's Custom Export Report uses.
+  WeasyPrint is a demo requirement only.
 
 ### Fixed
 
@@ -73,6 +76,10 @@ All notable changes to this project will be documented in this file.
 - **``ReportGenerator.field_registry_class`` is now used**: string columns in ``columns``,
   ``time_series_columns`` and ``crosstab_columns`` resolve through it. Before, the attribute was
   documented but every lookup went to the global ``field_registry``.
+- **An error inside an export method now propagates.** ``ReportView.get`` caught every ``AttributeError``
+  around the ``export_<format>`` call: a bug in a project's exporter returned the report page with
+  status 200. An ``_export`` value with no callable ``export_<value>`` still renders the page, and
+  ``?_export=actions`` no longer raises ``TypeError``.
 
 ### Deprecated
 
