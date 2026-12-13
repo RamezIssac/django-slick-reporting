@@ -45,8 +45,6 @@ SLICK_REPORTING_JQUERY_URL = getattr(
 
 SLICK_REPORTING_SETTINGS_DEFAULT = {
     "JQUERY_URL": SLICK_REPORTING_JQUERY_URL,
-    "DEFAULT_START_DATE_TIME": get_start_date(),
-    "DEFAULT_END_DATE_TIME": get_end_date(),
     "DEFAULT_CHARTS_ENGINE": SLICK_REPORTING_DEFAULT_CHARTS_ENGINE,
     "MEDIA": {
         "override": False,
@@ -108,6 +106,9 @@ SLICK_REPORTING_SETTINGS_DEFAULT = {
 
 def get_slick_reporting_settings():
     slick_settings = SLICK_REPORTING_SETTINGS_DEFAULT.copy()
+    # read on every access: the default dates follow the clock, not the process start
+    slick_settings["DEFAULT_START_DATE_TIME"] = get_start_date()
+    slick_settings["DEFAULT_END_DATE_TIME"] = get_end_date()
     slick_chart_settings = slick_settings["CHARTS"].copy()
 
     user_settings = getattr(settings, "SLICK_REPORTING_SETTINGS", {})

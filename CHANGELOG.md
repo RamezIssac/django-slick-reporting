@@ -18,6 +18,11 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **The form's default start and end dates follow the clock** (#101). They were computed once when
+  ``slick_reporting.app_settings`` was imported, and a server process started before midnight still defaulted the
+  report to the day it started and left out rows dated today. A value a project sets in
+  ``SLICK_REPORTING_DEFAULT_START_DATE`` / ``SLICK_REPORTING_DEFAULT_END_DATE`` or ``SLICK_REPORTING_SETTINGS`` stays
+  fixed.
 - **Report rows use the same date window as the computed figures.** Group-by and list reports selected rows
   with ``start < date <= end`` and the precomputed crosstab with ``start <= date <= end``, while computation
   fields summed ``start <= date < end``. Every filter now uses one window. A group whose only row is dated
