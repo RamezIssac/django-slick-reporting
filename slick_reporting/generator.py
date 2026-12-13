@@ -953,7 +953,13 @@ class ReportGenerator(ReportGeneratorAPI):
 
         series = series or self.time_series_pattern
         start_date = start_date or self.start_date
-        end_date = self._exclusive_end(end_date or self.end_date)
+        last_instant = end_date or self.end_date
+        end_date = self._exclusive_end(last_instant)
+        # A period reaching a datetime end's own second takes that second, no one-second period follows it.
+        if isinstance(last_instant, datetime.datetime):
+            last_instant = last_instant.replace(microsecond=0)
+        else:
+            last_instant = end_date
         _values = []
 
         if series:
@@ -979,11 +985,11 @@ class ReportGenerator(ReportGeneratorAPI):
             done = False
 
             while not done:
-                to_date = min(start_date + time_delta, end_date)
+                to_date = start_date + time_delta
+                if to_date >= last_instant:
+                    to_date, done = end_date, True
                 _values.append((start_date, to_date))
                 start_date = to_date
-                if to_date >= end_date:
-                    done = True
         return _values
 
     def get_crosstab_parsed_columns(self):
