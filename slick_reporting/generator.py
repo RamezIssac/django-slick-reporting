@@ -895,18 +895,17 @@ class ReportGenerator(ReportGeneratorAPI):
         cols = self.time_series_columns or []
         series = self._get_time_series_dates(self.time_series_pattern)
 
+        previous_day = None  # pragma: no mutate
         for index, dt in enumerate(series):
+            day = dt[1].strftime("%Y%m%d")
+            # A period ending on the same day as the one before it is named down to the second.
+            suffix = "TS" + (dt[1].strftime("%Y%m%d%H%M%S") if day == previous_day else day)
+            previous_day = day
             for col in cols:
-                magic_field_class = None
-
-                if isinstance(col, str):
-                    magic_field_class = self.field_registry_class.get_field_by_name(col)
-                elif issubclass(col, ComputationField):
-                    magic_field_class = col
-
+                magic_field_class = self.field_registry_class.get_field_by_name(col) if isinstance(col, str) else col
                 _values.append(
                     {
-                        "name": magic_field_class.name + "TS" + dt[1].strftime("%Y%m%d"),
+                        "name": magic_field_class.name + suffix,
                         "original_name": magic_field_class.name,
                         "verbose_name": self.get_time_series_field_verbose_name(magic_field_class, dt, index, series),
                         "ref": magic_field_class,
@@ -918,13 +917,12 @@ class ReportGenerator(ReportGeneratorAPI):
                 )
 
             # append the crosstab fields, if they exist, on the time_series
-            if self._crosstab_parsed_columns:
-                for parsed_col in self._crosstab_parsed_columns:
-                    parsed_col = parsed_col.copy()
-                    parsed_col["name"] = parsed_col["name"] + "TS" + dt[1].strftime("%Y%m%d")
-                    parsed_col["start_date"] = dt[0]
-                    parsed_col["end_date"] = dt[1]
-                    _values.append(parsed_col)
+            for parsed_col in self._crosstab_parsed_columns or []:
+                parsed_col = parsed_col.copy()
+                parsed_col["name"] = parsed_col["name"] + suffix
+                parsed_col["start_date"] = dt[0]
+                parsed_col["end_date"] = dt[1]
+                _values.append(parsed_col)
 
         return _values
 
@@ -949,41 +947,37 @@ class ReportGenerator(ReportGeneratorAPI):
         return self.time_series_custom_dates or []
 
     def _get_time_series_dates(self, series=None, start_date=None, end_date=None):
+        """Return the ``(start, exclusive end)`` periods of the ``series`` pattern over the report window."""
         from dateutil.relativedelta import relativedelta
 
         series = series or self.time_series_pattern
+        if not series:
+            return []
+        if series == "custom":
+            return self.get_custom_time_series_dates()
+        time_delta = {
+            "daily": datetime.timedelta(days=1),
+            "weekly": relativedelta(weeks=1),
+            "bi-weekly": relativedelta(weeks=2),
+            "monthly": relativedelta(months=1),
+            "quarterly": relativedelta(months=3),
+            "semiannually": relativedelta(months=6),
+            "annually": relativedelta(years=1),
+        }.get(series)
+        if time_delta is None:
+            raise NotImplementedError(f'"{series}" is not implemented for time_series_pattern')
+
         start_date = start_date or self.start_date
         end_date = self._exclusive_end(end_date or self.end_date)
+        # A datetime end's own second joins the period reaching it, no one-second period follows.
+        last_boundary = (
+            end_date - datetime.timedelta(seconds=1) if isinstance(end_date, datetime.datetime) else end_date
+        )
         _values = []
-
-        if series:
-            if series == "daily":
-                time_delta = datetime.timedelta(days=1)
-            elif series == "weekly":
-                time_delta = relativedelta(weeks=1)
-            elif series == "bi-weekly":
-                time_delta = relativedelta(weeks=2)
-            elif series == "monthly":
-                time_delta = relativedelta(months=1)
-            elif series == "quarterly":
-                time_delta = relativedelta(months=3)
-            elif series == "semiannually":
-                time_delta = relativedelta(months=6)
-            elif series == "annually":
-                time_delta = relativedelta(years=1)
-            elif series == "custom":
-                return self.get_custom_time_series_dates()
-            else:
-                raise NotImplementedError(f'"{series}" is not implemented for time_series_pattern')
-
-            done = False
-
-            while not done:
-                to_date = min(start_date + time_delta, end_date)
-                _values.append((start_date, to_date))
-                start_date = to_date
-                if to_date >= end_date:
-                    done = True
+        while start_date + time_delta < last_boundary:
+            _values.append((start_date, start_date + time_delta))
+            start_date += time_delta
+        _values.append((start_date, end_date))
         return _values
 
     def get_crosstab_parsed_columns(self):
