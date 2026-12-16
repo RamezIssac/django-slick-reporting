@@ -39,6 +39,18 @@ All notable changes to this project will be documented in this file.
   full response, CSV, HTML and chart keys are unchanged.
 - **Unknown model hint**: an unknown `report_model` in a dynamic spec names the closest model the user may use
   ("Unknown model 'cash.ClientPayment'; did you mean 'payment.ClientPayment'?").
+- **Min and Max of a date or text field in a dynamic spec**: the column returns the date or text and carries
+  its type (`date`, `datetime` or `text` in `compact_response()`); a cell without rows is empty. They raised
+  `unsupported operand type(s) for -: 'datetime.date' and 'int'`. On any other non-numeric field they are
+  refused by name ("Max needs a number, date or text field; 'client' is a ForeignKey.").
+- **Named errors in a dynamic spec**: an unknown filter lookup has code `unknown_lookup` and lists the allowed
+  lookups ("Unknown lookup 'like' in 'client__name__like'; use one of ..."); it read "'name' in
+  'client__name__like' is not a relation." A lookup its field does not take (`client__contains` on a relation,
+  `flag__year` on a text field) has code `invalid_lookup`. A relation value that matches no row, a `null` on a
+  lookup other than `exact`, an integer outside the column's range, a `crosstab_ids` value of the wrong type, a
+  `group_by` that is not a string and a time series running past the year 9999 each raise `ValidationError` on
+  their spec key. `year`, `month` and `day` filters take 2 to 9998, 1 to 12 and 1 to 31. `group_by` takes a
+  foreign key's column name (`client_id` groups as `client`).
 - **Datatable number formatting** — numeric columns in the datatable can now be displayed
   with locale-aware thousands separators and configurable decimal places.
   Raw values are kept in the JSON response so DataTables sorting and footer summation
@@ -96,6 +108,14 @@ All notable changes to this project will be documented in this file.
   one list set and the other empty, the empty side ran over every row (an expense total with only a
   plus list returned 0 because every row also counted as credit). An empty side now contributes 0.
   Fields with neither list set are unchanged.
+- **``__total__`` no longer runs unused ``__debit__`` and ``__credit__`` queries.** ``TotalReportField``
+  declared both as ``requires`` but computes its own sum; a crosstab of ``__total__`` over 3 columns
+  drops from 10 queries to 4.
+- **``ReportView`` no longer fetches every ``report_model`` row on each request.**
+  ``get_report_generator`` evaluated the queryset with ``queryset or self.get_queryset()``; it now
+  checks ``queryset is None``. With both fixes a monthly time-series view request drops from 17
+  queries to 10.
+
 
 ## [1.5.1] - 2026-11-18
 

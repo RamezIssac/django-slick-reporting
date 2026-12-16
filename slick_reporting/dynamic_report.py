@@ -17,9 +17,10 @@ from django.core.exceptions import (
     PermissionDenied,
     ValidationError,
 )
-from django.db.models import ForeignKey, Model, Q, QuerySet
+from django.db.models import CharField, DateField, ForeignKey, IntegerField, Model, Q, QuerySet, TextField
 
 from .app_settings import get_end_date, get_start_date
+from .fields import ComputationField
 from .generator import TIME_SERIES_DELTAS, ListViewReportGenerator, ReportGenerator
 from .helpers import NUMBER_COLUMN_TYPES, end_of_day_if_date_only, get_field_from_query_text
 from .llm.executor import _build_computation_field, prepare_filters
@@ -58,14 +59,22 @@ FILTER_LOOKUPS = {
     "day",
 }
 COERCED_LOOKUPS = {"exact", "in", "gt", "gte", "lt", "lte", "range"}
+RELATION_LOOKUPS = {"exact", "in", "gt", "gte", "lt", "lte", "isnull"}
+# A time zone shifts the first and the last calendar year past the dates the database can hold.
+DATE_PART_RANGES = {"year": (2, 9998), "month": (1, 12), "day": (1, 31)}
+NONE_LOOKUPS = {"exact", "iexact", "in"}
 SUMMABLE_METHODS = {"Sum", "Count"}
 NUMERIC_ONLY_METHODS = {"Sum", "Avg"}
+VALUE_FIELDS = (DateField, CharField, TextField)
 COLUMN_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 _computation_schema = {
     "type": "object",
     "properties": {
-        "method": {"enum": sorted(REPORTABLE_METHODS)},
+        "method": {
+            "enum": sorted(REPORTABLE_METHODS),
+            "description": "Sum and Avg take a numeric field; Min and Max a numeric, date or text field.",
+        },
         "field": {"type": "string", "description": "Field path on report_model, e.g. 'value' or 'order__total'."},
         "name": {"type": "string", "pattern": COLUMN_NAME_PATTERN.pattern},
         "verbose_name": {"type": "string"},
@@ -152,6 +161,77 @@ def _column_name(column):
     return column["name"] if isinstance(column, dict) else column
 
 
+def _is_value_of(field, item):
+    """Whether the column of ``field``, or the key a relation points to, can be compared with ``item``."""
+    field = getattr(field, "target_field", field)
+    try:
+        value = field.to_python(item)
+        if isinstance(field, IntegerField):
+            # An integer field's validators hold the range of its database column.
+            field.run_validators(value)
+    except (ValidationError, TypeError, ValueError, AttributeError):
+        return False
+    return True
+
+
+def _filter_shape_error(name, path, lookup, value):
+    """The error of a filter value whose shape ``lookup`` does not take, else None."""
+    values = value if isinstance(value, list) else [value]
+    if lookup == "isnull":
+        return None if isinstance(value, bool) else f"'{name}' takes true or false."
+    if value is None and lookup not in NONE_LOOKUPS:
+        return f"'{name}' takes a value; use '{path}__isnull' for empty values."
+    if lookup == "range" and not (isinstance(value, list) and len(value) == 2):
+        return f"'{name}' takes a list of two values."
+    if lookup not in ("in", "range") and isinstance(value, (list, dict)):
+        return f"'{name}' takes a single value."
+    if lookup in DATE_PART_RANGES:
+        low, high = DATE_PART_RANGES[lookup]
+        if not all(isinstance(item, int) and low <= item <= high for item in values):
+            return f"'{name}' takes an integer from {low} to {high}."
+    return None
+
+
+def _value_type(method, field, path):
+    """Return ``(type, error)`` of ``method`` on ``field``: the field's type for a Min or Max of a date or text
+    field, None for a number or a Count, and the error of a field the method does not take."""
+    field_type = field.get_internal_type()
+    if method == "Count" or field_type in NUMBER_COLUMN_TYPES:
+        return None, None
+    if method in NUMERIC_ONLY_METHODS:
+        return None, f"{method} needs a numeric field; '{path}' is not numeric."
+    if not isinstance(field, VALUE_FIELDS):
+        return None, f"{method} needs a number, date or text field; '{path}' is a {field_type}."
+    return field_type, None
+
+
+def _series_periods(start_date, end_date, pattern, cap):
+    """Count the ``pattern`` periods from start_date to end_date, up to ``cap`` + 1; None past the year 9999."""
+    period_start, periods = start_date, 0
+    try:
+        while period_start < end_date and periods <= cap:
+            period_start, periods = period_start + TIME_SERIES_DELTAS[pattern], periods + 1
+    except (OverflowError, ValueError):
+        return None
+    return periods
+
+
+class _ValueField(ComputationField):
+    """A Min or Max of a date or text field: the value itself, None for a cell without rows."""
+
+    def resolve(self, prepared_results, required_computation_results, current_pk, current_row=None):
+        """Return the aggregate as the database gave it; the base class subtracts a credit side from it."""
+        return self.extract_data(prepared_results, current_pk)[0] or None
+
+
+def _build_field(column):
+    """Build the computation field of a cleaned column; one carrying a ``type`` is a ``_ValueField``."""
+    klass = _build_computation_field(column)
+    if isinstance(column, dict) and column["type"]:
+        klass = type(klass.__name__, (_ValueField, klass), {"type": column["type"]})
+    return klass
+
+
 class _SpecValidator:
     """Collects the errors of one spec, keyed by spec key."""
 
@@ -221,7 +301,7 @@ class _SpecValidator:
 
         With a ``prefix`` (the path from the report model to ``model``), traversed relations land in ``relations``.
         """
-        if not isinstance(path, str) or not path:
+        if not isinstance(path, str) or not all(path.split("__")):
             self.add_error(key, f"Expected a field path, got {path!r}.")
             return None
         parts = path.split("__")
@@ -308,14 +388,15 @@ class _SpecValidator:
         field = self.resolve_path(report_model, column.get("field"), key)
         if field is None:
             return None
-        if method in NUMERIC_ONLY_METHODS and field.get_internal_type() not in NUMBER_COLUMN_TYPES:
-            self.add_error(key, f"{method} needs a numeric field; '{column['field']}' is not numeric.")
+        value_type, error = _value_type(method, field, column["field"])
+        if error:
+            self.add_error(key, error)
             return None
         name = column.get("name") or f"{method.lower()}__{column['field']}"
         if not isinstance(name, str) or not COLUMN_NAME_PATTERN.match(name):
             self.add_error(key, f"Column name {name!r} must be a Python identifier.")
             return None
-        return {**column, "name": name, "is_summable": method in SUMMABLE_METHODS}
+        return {**column, "name": name, "is_summable": method in SUMMABLE_METHODS, "type": value_type}
 
     def computations(self, report_model, key, required=False):
         columns = self.spec.get(key) or []
@@ -351,34 +432,81 @@ class _SpecValidator:
         return None
 
     def filters(self, report_model):
+        """Validate the spec's filters; return them with the labels of relation values resolved to ids."""
         filters = self.spec.get("filters") or {}
         if not isinstance(filters, dict):
             self.add_error("filters", "Expected an object of field lookups.")
             return {}
+        cleaned = {}
         for name, value in filters.items():
-            path, _, lookup = name.rpartition("__")
-            if lookup not in FILTER_LOOKUPS or not path:
-                path, lookup = name, "exact"
-            field = self.resolve_path(report_model, path, "filters")
-            if field is None:
+            path, lookup = self.split_filter(report_model, name)
+            if lookup not in FILTER_LOOKUPS:
+                message = f"Unknown lookup '{lookup}' in '{name}'; use one of {', '.join(sorted(FILTER_LOOKUPS))}."
+                self.add_error("filters", message, code="unknown_lookup")
                 continue
-            values = value if isinstance(value, list) else [value]
-            if lookup == "range" and not (isinstance(value, list) and len(value) == 2):
-                self.add_error("filters", f"'{name}' takes a list of two values.")
-            elif lookup == "isnull" and not isinstance(value, bool):
-                self.add_error("filters", f"'{name}' takes true or false.")
-            elif lookup not in ("in", "range") and isinstance(value, (list, dict)):
-                self.add_error("filters", f"'{name}' takes a single value.")
-            elif lookup in ("year", "month", "day") and not all(isinstance(item, int) for item in values):
-                self.add_error("filters", f"'{name}' takes an integer.")
-            elif lookup in COERCED_LOOKUPS and not field.is_relation:
-                # Relations keep their values: prepare_filters() resolves labels to ids.
-                for item in values:
-                    try:
-                        field.to_python(item)
-                    except (ValidationError, TypeError, ValueError, AttributeError):
-                        self.add_error("filters", f"{item!r} is not a valid value for '{path}'.")
-        return filters
+            field = self.resolve_path(report_model, path, "filters")
+            if field is not None:
+                cleaned[name] = self.filter_value(report_model, field, value, name=name, path=path, lookup=lookup)
+        return cleaned
+
+    @staticmethod
+    def split_filter(model, name):
+        """Split a filter name where its field path ends, fields first as the ORM does: ('client__name', 'like')."""
+        parts = name.split("__")
+        for index, part in enumerate(parts):
+            try:
+                field = model._meta.get_field(part)
+            except FieldDoesNotExist:
+                # A known lookup closing a relation path applies to it; resolve_path() reports any other name.
+                closes_relation = index and index == len(parts) - 1 and part in FILTER_LOOKUPS
+                return ("__".join(parts[:index]), part) if closes_relation else (name, "exact")
+            if field.related_model is None:
+                return "__".join(parts[: index + 1]), "__".join(parts[index + 1 :]) or "exact"
+            model = field.related_model
+        return name, "exact"
+
+    def filter_value(self, report_model, field, value, *, name, path, lookup):
+        """Check a filter's lookup and value against ``field``; return the value, a relation's labels as ids."""
+        related = field.related_model
+        if related is not None and lookup not in RELATION_LOOKUPS:
+            message = (
+                f"Lookup '{lookup}' does not apply to the relation '{path}'; use one of "
+                f"{', '.join(sorted(RELATION_LOOKUPS))}, or filter a field of {_label(related)}."
+            )
+            self.add_error("filters", message, code="invalid_lookup")
+            return value
+        if lookup in DATE_PART_RANGES and not isinstance(field, DateField):
+            message = f"Lookup '{lookup}' needs a date field; '{path}' is a {field.get_internal_type()}."
+            self.add_error("filters", message, code="invalid_lookup")
+            return value
+        shape_error = _filter_shape_error(name, path, lookup, value)
+        if shape_error:
+            self.add_error("filters", shape_error)
+        if shape_error or lookup not in COERCED_LOOKUPS:
+            return value
+        if related is not None:
+            # A label naming no row stays a label, which the ORM rejects with a raw error.
+            value = prepare_filters(report_model, {name: value})[1].get(name, value)
+        for item in value if isinstance(value, list) else [value]:
+            if _is_value_of(field, item):
+                continue
+            if related is None:
+                self.add_error("filters", f"{item!r} is not a valid value for '{path}'.")
+            else:
+                hint = "pass an id or its exact name."
+                self.add_error("filters", f"{item!r} matches no {_label(related)} (in '{name}'); {hint}")
+        return value
+
+    def crosstab_ids(self, field, crosstab_field):
+        """Check crosstab_ids against the crosstab field; return the list."""
+        crosstab_ids = self.spec.get("crosstab_ids") or []
+        if not isinstance(crosstab_ids, list) or len(crosstab_ids) > MAX_CROSSTAB_IDS:
+            self.add_error("crosstab_ids", f"Expected a list of at most {MAX_CROSSTAB_IDS} values.")
+        elif field is not None:
+            for item in crosstab_ids:
+                if not _is_value_of(field, item):
+                    self.add_error("crosstab_ids", f"{item!r} is not a valid value for '{crosstab_field}'.")
+        return crosstab_ids
 
 
 def _group_label_column(group_by, group_by_field):
@@ -467,6 +595,9 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
     else:
         group_by = spec.get("group_by") or None
         group_by_field = validator.resolve_path(report_model, group_by, "group_by") if group_by else None
+        if group_by_field is not None and "__" not in group_by:
+            # A foreign key's column name ('client_id') groups by the relation, as 'client' does.
+            group_by = group_by_field.name
         # As in ReportGenerator.check_columns: plain columns live on the group_by related model, if any.
         column_model = getattr(group_by_field, "related_model", None) or report_model
         cleaned_columns = []
@@ -484,7 +615,7 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
                 cleaned_columns.append(column)
             else:
                 cleaned_columns.append(validator.computation(report_model, column, "columns"))
-        label = _group_label_column(group_by, group_by_field)
+        label = group_by_field is not None and _group_label_column(group_by, group_by_field)
         if label and label not in {_column_name(column) for column in cleaned_columns}:
             cleaned_columns.insert(0, label)
         validator.check_unique_names(cleaned_columns, "columns")
@@ -505,11 +636,11 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
             elif not date_field:
                 validator.add_error("date_field", "A time series needs a date_field.", code="required")
             elif start_date and end_date:
-                period_start, periods = start_date, 0
-                while period_start < end_date and periods <= max_time_series_periods:
-                    period_start, periods = period_start + TIME_SERIES_DELTAS[pattern], periods + 1
-                series_periods = periods
-                if periods > max_time_series_periods:
+                series_periods = _series_periods(start_date, end_date, pattern, max_time_series_periods)
+                if series_periods is None:
+                    message = "The time series runs past the year 9999; use an earlier end_date."
+                    validator.add_error("end_date", message)
+                elif series_periods > max_time_series_periods:
                     validator.add_error(
                         "time_series_pattern",
                         f"More than {max_time_series_periods} periods; use a longer pattern or a shorter date range.",
@@ -521,16 +652,13 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
             )
 
         if crosstab_field:
-            validator.resolve_path(report_model, crosstab_field, "crosstab_field")
-            crosstab_ids = spec.get("crosstab_ids") or []
-            if not isinstance(crosstab_ids, list) or len(crosstab_ids) > MAX_CROSSTAB_IDS:
-                validator.add_error("crosstab_ids", f"Expected a list of at most {MAX_CROSSTAB_IDS} values.")
+            field = validator.resolve_path(report_model, crosstab_field, "crosstab_field")
             remainder = spec.get("crosstab_compute_remainder", False)
             if not isinstance(remainder, bool):
                 validator.add_error("crosstab_compute_remainder", "Expected true or false.")
             config.update(
                 crosstab_field=crosstab_field,
-                crosstab_ids=crosstab_ids,
+                crosstab_ids=validator.crosstab_ids(field, crosstab_field),
                 crosstab_compute_remainder=remainder,
                 crosstab_columns=validator.computations(report_model, "crosstab_columns", required=True),
             )
@@ -616,7 +744,7 @@ def run_dynamic_report(
         q_filters, config["kwargs_filters"] = prepare_filters(report_model, config["kwargs_filters"])
         for key in ("columns", "time_series_columns", "crosstab_columns"):
             if key in config:
-                config[key] = [_build_computation_field(column) for column in config[key]]
+                config[key] = [_build_field(column) for column in config[key]]
         if kind == "list":
             generator = ListViewReportGenerator(q_filters=q_filters, **config)
         else:
