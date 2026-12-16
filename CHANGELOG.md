@@ -49,7 +49,8 @@ All notable changes to this project will be documented in this file.
   `flag__year` on a text field) has code `invalid_lookup`. A relation value that matches no row, a `null` on a
   lookup other than `exact`, an integer outside the column's range, a `crosstab_ids` value of the wrong type, a
   `group_by` that is not a string and a time series running past the year 9999 each raise `ValidationError` on
-  their spec key. `group_by` takes a foreign key's column name (`client_id` groups as `client`).
+  their spec key. `year`, `month` and `day` filters take 2 to 9998, 1 to 12 and 1 to 31. `group_by` takes a
+  foreign key's column name (`client_id` groups as `client`).
 - **Datatable number formatting** — numeric columns in the datatable can now be displayed
   with locale-aware thousands separators and configurable decimal places.
   Raw values are kept in the JSON response so DataTables sorting and footer summation
