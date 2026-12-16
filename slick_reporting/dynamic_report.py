@@ -64,7 +64,6 @@ DATE_PART_LOOKUPS = {"year", "month", "day"}
 NONE_LOOKUPS = {"exact", "iexact", "in"}
 SUMMABLE_METHODS = {"Sum", "Count"}
 NUMERIC_ONLY_METHODS = {"Sum", "Avg"}
-VALUE_METHODS = {"Min", "Max"}
 VALUE_FIELDS = (DateField, CharField, TextField)
 COLUMN_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -190,6 +189,30 @@ def _filter_shape_error(name, path, lookup, value):
     return None
 
 
+def _value_type(method, field, path):
+    """Return ``(type, error)`` of ``method`` on ``field``: the field's type for a Min or Max of a date or text
+    field, None for a number or a Count, and the error of a field the method does not take."""
+    field_type = field.get_internal_type()
+    if method == "Count" or field_type in NUMBER_COLUMN_TYPES:
+        return None, None
+    if method in NUMERIC_ONLY_METHODS:
+        return None, f"{method} needs a numeric field; '{path}' is not numeric."
+    if not isinstance(field, VALUE_FIELDS):
+        return None, f"{method} needs a number, date or text field; '{path}' is a {field_type}."
+    return field_type, None
+
+
+def _series_periods(start_date, end_date, pattern, cap):
+    """Count the ``pattern`` periods from start_date to end_date, up to ``cap`` + 1; None past the year 9999."""
+    period_start, periods = start_date, 0
+    try:
+        while period_start < end_date and periods <= cap:
+            period_start, periods = period_start + TIME_SERIES_DELTAS[pattern], periods + 1
+    except (OverflowError, ValueError):
+        return None
+    return periods
+
+
 class _ValueField(ComputationField):
     """A Min or Max of a date or text field: the value itself, None for a cell without rows."""
 
@@ -201,7 +224,7 @@ class _ValueField(ComputationField):
 def _build_field(column):
     """Build the computation field of a cleaned column; one carrying a ``type`` is a ``_ValueField``."""
     klass = _build_computation_field(column)
-    if isinstance(column, dict) and "type" in column:
+    if isinstance(column, dict) and column["type"]:
         klass = type(klass.__name__, (_ValueField, klass), {"type": column["type"]})
     return klass
 
@@ -362,24 +385,15 @@ class _SpecValidator:
         field = self.resolve_path(report_model, column.get("field"), key)
         if field is None:
             return None
-        field_type = field.get_internal_type()
-        is_numeric = field_type in NUMBER_COLUMN_TYPES
-        if method in NUMERIC_ONLY_METHODS and not is_numeric:
-            self.add_error(key, f"{method} needs a numeric field; '{column['field']}' is not numeric.")
-            return None
-        returns_value = method in VALUE_METHODS and not is_numeric
-        if returns_value and not isinstance(field, VALUE_FIELDS):
-            message = f"{method} needs a number, date or text field; '{column['field']}' is a {field_type}."
-            self.add_error(key, message)
+        value_type, error = _value_type(method, field, column["field"])
+        if error:
+            self.add_error(key, error)
             return None
         name = column.get("name") or f"{method.lower()}__{column['field']}"
         if not isinstance(name, str) or not COLUMN_NAME_PATTERN.match(name):
             self.add_error(key, f"Column name {name!r} must be a Python identifier.")
             return None
-        cleaned = {**column, "name": name, "is_summable": method in SUMMABLE_METHODS}
-        if returns_value:
-            cleaned["type"] = field_type
-        return cleaned
+        return {**column, "name": name, "is_summable": method in SUMMABLE_METHODS, "type": value_type}
 
     def computations(self, report_model, key, required=False):
         columns = self.spec.get(key) or []
@@ -429,7 +443,7 @@ class _SpecValidator:
                 continue
             field = self.resolve_path(report_model, path, "filters")
             if field is not None:
-                cleaned[name] = self.filter_value(report_model, field, name, path, lookup, value)
+                cleaned[name] = self.filter_value(report_model, field, value, name=name, path=path, lookup=lookup)
         return cleaned
 
     @staticmethod
@@ -448,7 +462,7 @@ class _SpecValidator:
             model = field.related_model
         return name, "exact"
 
-    def filter_value(self, report_model, field, name, path, lookup, value):
+    def filter_value(self, report_model, field, value, *, name, path, lookup):
         """Check a filter's lookup and value against ``field``; return the value, a relation's labels as ids."""
         related = field.related_model
         if related is not None and lookup not in RELATION_LOOKUPS:
@@ -479,6 +493,17 @@ class _SpecValidator:
                 hint = "pass an id or its exact name."
                 self.add_error("filters", f"{item!r} matches no {_label(related)} (in '{name}'); {hint}")
         return value
+
+    def crosstab_ids(self, field, crosstab_field):
+        """Check crosstab_ids against the crosstab field; return the list."""
+        crosstab_ids = self.spec.get("crosstab_ids") or []
+        if not isinstance(crosstab_ids, list) or len(crosstab_ids) > MAX_CROSSTAB_IDS:
+            self.add_error("crosstab_ids", f"Expected a list of at most {MAX_CROSSTAB_IDS} values.")
+        elif field is not None:
+            for item in crosstab_ids:
+                if not _is_value_of(field, item):
+                    self.add_error("crosstab_ids", f"{item!r} is not a valid value for '{crosstab_field}'.")
+        return crosstab_ids
 
 
 def _group_label_column(group_by, group_by_field):
@@ -608,15 +633,11 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
             elif not date_field:
                 validator.add_error("date_field", "A time series needs a date_field.", code="required")
             elif start_date and end_date:
-                period_start, periods = start_date, 0
-                try:
-                    while period_start < end_date and periods <= max_time_series_periods:
-                        period_start, periods = period_start + TIME_SERIES_DELTAS[pattern], periods + 1
-                except (OverflowError, ValueError):
+                series_periods = _series_periods(start_date, end_date, pattern, max_time_series_periods)
+                if series_periods is None:
                     message = "The time series runs past the year 9999; use an earlier end_date."
                     validator.add_error("end_date", message)
-                series_periods = periods
-                if periods > max_time_series_periods:
+                elif series_periods > max_time_series_periods:
                     validator.add_error(
                         "time_series_pattern",
                         f"More than {max_time_series_periods} periods; use a longer pattern or a shorter date range.",
@@ -629,19 +650,12 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
 
         if crosstab_field:
             field = validator.resolve_path(report_model, crosstab_field, "crosstab_field")
-            crosstab_ids = spec.get("crosstab_ids") or []
-            if not isinstance(crosstab_ids, list) or len(crosstab_ids) > MAX_CROSSTAB_IDS:
-                validator.add_error("crosstab_ids", f"Expected a list of at most {MAX_CROSSTAB_IDS} values.")
-            elif field is not None:
-                for item in crosstab_ids:
-                    if not _is_value_of(field, item):
-                        validator.add_error("crosstab_ids", f"{item!r} is not a valid value for '{crosstab_field}'.")
             remainder = spec.get("crosstab_compute_remainder", False)
             if not isinstance(remainder, bool):
                 validator.add_error("crosstab_compute_remainder", "Expected true or false.")
             config.update(
                 crosstab_field=crosstab_field,
-                crosstab_ids=crosstab_ids,
+                crosstab_ids=validator.crosstab_ids(field, crosstab_field),
                 crosstab_compute_remainder=remainder,
                 crosstab_columns=validator.computations(report_model, "crosstab_columns", required=True),
             )
