@@ -4,7 +4,7 @@ import datetime
 from unittest import mock
 
 from django.contrib.auth.models import Permission, User
-from django.db.models import CASCADE, OneToOneField, Sum
+from django.db.models import CASCADE, Max, Min, OneToOneField, Sum
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
 from django.test import RequestFactory, TestCase, modify_settings
 
@@ -20,7 +20,7 @@ from slick_reporting.generator import ReportGenerator
 from slick_reporting.helpers import compact_response
 from slick_reporting.registry import field_registry
 
-from .models import Client, Contact, Product, SalesWithFlag, SimpleSales
+from .models import Client, Contact, Product, SalesWithFlag, SimpleSales, UserJoined
 from .tests import BaseTestData, year
 
 ALLOWED = ["tests.SimpleSales", "tests.Client", "tests.Product"]
@@ -250,7 +250,7 @@ class DynamicReportTest(BaseTestData, TestCase):
         self.assert_spec_error({**base, "columns": ["nope"]}, "columns", "unknown_field")
         self.assert_spec_error({**base, "columns": [{"method": "Sum", "field": "slug"}]}, "columns", "invalid")
         self.assert_spec_error({**base, "q_raw": 1}, "q_raw", "unknown_key")
-        self.assert_spec_error({**base, "filters": {"value__regex": "."}}, "filters", "unknown_field")
+        self.assert_spec_error({**base, "filters": {"value__regex": "."}}, "filters", "unknown_lookup")
         self.assert_spec_error({**base, "start_date": "2024-01-01"}, "date_field", "required")
         self.assert_spec_error({**base, "date_field": "doc_date", "start_date": "soon"}, "start_date", "invalid")
         self.assert_spec_error({"report_model": "tests.Nope"}, "report_model", "invalid")
@@ -479,7 +479,10 @@ class DynamicReportTest(BaseTestData, TestCase):
     def test_schema_and_catalog(self):
         self.assertEqual(DYNAMIC_REPORT_SPEC_SCHEMA["required"], ["report_model"])
         self.assertIn(
-            {"type": "string", "description": "A computation name from columns, or a registered one, e.g. '__total__'."},
+            {
+                "type": "string",
+                "description": "A computation name from columns, or a registered one, e.g. '__total__'.",
+            },
             DYNAMIC_REPORT_SPEC_SCHEMA["properties"]["crosstab_columns"]["items"]["oneOf"],
         )
         json.dumps(DYNAMIC_REPORT_SPEC_SCHEMA)
@@ -533,7 +536,7 @@ class DynamicReportEdgeCasesTest(BaseTestData, TestCase):
         self.assert_spec_error({**base, "filters": {"value__gte": "abc"}}, "filters", "invalid")
         self.assert_spec_error({**base, "filters": {"doc_date__gte": "soon"}}, "filters", "invalid")
         self.assert_spec_error({**base, "filters": {"doc_date__year": "2026"}}, "filters", "invalid")
-        self.assert_spec_error({**base, "filters": {"client_id": "No such client"}}, "spec", "invalid_spec")
+        self.assert_spec_error({**base, "filters": {"client_id": "No such client"}}, "filters", "invalid")
 
     def test_empty_result(self):
         spec = {
@@ -565,3 +568,221 @@ class DynamicReportEdgeCasesTest(BaseTestData, TestCase):
             "crosstab_columns": [VALUE_SUM],
         }
         self.assert_spec_error(spec, "spec", "too_large")
+
+
+LOOKUPS = (
+    "contains, day, endswith, exact, gt, gte, icontains, iendswith, iexact, in, isnull, istartswith, lt, lte, "
+    "month, range, startswith, year"
+)
+
+
+class DynamicReportNamedErrorsTest(BaseTestData, TestCase):
+    """Specs that surfaced a raw exception text: each now runs or names what to change."""
+
+    def setUp(self):
+        self.request = RequestFactory().post("/mcp/")
+        self.request.user = self.user
+
+    def run_spec(self, spec, allowed_models=(*ALLOWED, "tests.UserJoined")):
+        """Run ``spec`` on the sales, client, product and joined-user models."""
+        return run_dynamic_report(spec, self.request, allowed_models=allowed_models)
+
+    def errors(self, spec):
+        """The errors ``spec`` raises, as ``{key: [(code, message), ...]}``."""
+        with self.assertRaises(ValidationError) as caught:
+            self.run_spec(spec)
+        return {
+            key: [(error.code, error.messages[0]) for error in errors]
+            for key, errors in caught.exception.error_dict.items()
+        }
+
+    def filter_errors(self, filters):
+        """The errors of a sales total filtered by ``filters``."""
+        return self.errors({"report_model": "tests.SimpleSales", "columns": [VALUE_SUM], "filters": filters})
+
+    def test_min_and_max_of_a_date_field_return_the_dates(self):
+        """A grouped and a total Min and Max of a datetime and of a date field."""
+        first, last = {"method": "Min", "field": "doc_date"}, {"method": "Max", "field": "doc_date", "name": "last"}
+        spec = {"report_model": "tests.SimpleSales", "group_by": "client", "columns": [first, last]}
+        response = self.run_spec(spec)
+        sales = SimpleSales.objects.filter(client=self.client1)
+        self.assertEqual(response["data"]["min__doc_date"][0], sales.aggregate(day=Min("doc_date"))["day"])
+        self.assertEqual(response["data"]["last"][0], sales.aggregate(day=Max("doc_date"))["day"])
+        compact = compact_response(response)
+        self.assertEqual([column["type"] for column in compact["columns"]], ["text", "datetime", "datetime"])
+        self.assertEqual(compact["rows"][0][2], sales.aggregate(day=Max("doc_date"))["day"].isoformat())
+        self.assertEqual(compact["totals"], {})
+        total = compact_response(self.run_spec({"report_model": "tests.SimpleSales", "columns": [last]}))
+        self.assertEqual(total["rows"], [[SimpleSales.objects.aggregate(day=Max("doc_date"))["day"].isoformat()]])
+        UserJoined.objects.create(username="adam", date_joined=datetime.date(year, 1, 5))
+        UserJoined.objects.create(username="eve", date_joined=datetime.date(year, 3, 9))
+        joined = {"method": "Min", "field": "date_joined"}
+        compact = compact_response(self.run_spec({"report_model": "tests.UserJoined", "columns": [joined]}))
+        self.assertEqual(compact["columns"][0]["type"], "date")
+        self.assertEqual(compact["rows"], [[f"{year}-01-05"]])
+
+    def test_min_and_max_of_a_date_field_leave_cells_without_rows_empty(self):
+        """Time series and crosstab cells: the date where the cell has rows, None elsewhere."""
+        SimpleSales.objects.create(
+            doc_date=datetime.datetime(year, 1, 9), client=self.clientIdle, product=self.product2, quantity=1, price=5
+        )
+        last = {"method": "Max", "field": "doc_date", "name": "last"}
+        spec = {
+            "report_model": "tests.SimpleSales",
+            "group_by": "client",
+            "date_field": "doc_date",
+            "start_date": f"{year}-01-01",
+            "end_date": f"{year}-02-28",
+            "time_series_pattern": "monthly",
+            "time_series_columns": [last],
+        }
+        compact = compact_response(self.run_spec(spec))
+        self.assertEqual([column["type"] for column in compact["columns"]], ["text", "datetime", "datetime"])
+        idle = next(row for row in compact["rows"] if row[0] == "Client Idle")
+        self.assertEqual((idle[1][:10], idle[2]), (f"{year}-01-09", None))
+        self.assertEqual(compact["totals"], {})
+        crosstab = {
+            "report_model": "tests.SimpleSales",
+            "group_by": "product",
+            "crosstab_field": "client",
+            "crosstab_ids": [self.client1.pk, self.clientIdle.pk],
+            "crosstab_columns": [last],
+        }
+        compact = compact_response(self.run_spec(crosstab))
+        self.assertEqual(
+            [[row[0], row[1] and row[1][:10], row[2] and row[2][:10]] for row in compact["rows"]],
+            [["Product 1", f"{year}-03-02", None], ["Product 2", None, f"{year}-01-09"]],
+        )
+
+    def test_min_and_max_of_a_text_field_return_the_text(self):
+        """Min and Max of a text field, on the report model and through a relation."""
+        columns = [{"method": "Min", "field": "client__name"}, {"method": "Max", "field": "flag"}]
+        compact = compact_response(self.run_spec({"report_model": "tests.SimpleSales", "columns": columns}))
+        self.assertEqual([column["type"] for column in compact["columns"]], ["text", "text"])
+        self.assertEqual(compact["rows"], [["Client 1", "sales"]])
+
+    def test_min_and_max_name_the_field_types_they_take(self):
+        """Min and Max of a relation are refused by name; of a number they stay a number."""
+        base = {"report_model": "tests.SimpleSales", "group_by": "client"}
+        self.assertEqual(
+            self.errors({**base, "columns": [{"method": "Max", "field": "client"}]}),
+            {"columns": [("invalid", "Max needs a number, date or text field; 'client' is a ForeignKey.")]},
+        )
+        compact = compact_response(self.run_spec({**base, "columns": [{"method": "Max", "field": "value"}]}))
+        self.assertEqual(compact["columns"][1]["type"], "number")
+        self.assertEqual(compact["rows"][0], ["Client 1", "100"])
+
+    def test_unknown_lookup_is_named_with_the_allowed_lookups(self):
+        """A lookup outside the allowed list reads as a lookup, not as a relation or a field."""
+        for name, lookup in (
+            ("client__name__like", "like"),
+            ("value__regex", "regex"),
+            ("doc_date__date", "date"),
+            ("doc_date__year__gte", "year__gte"),
+        ):
+            message = f"Unknown lookup '{lookup}' in '{name}'; use one of {LOOKUPS}."
+            self.assertEqual(self.filter_errors({name: 1}), {"filters": [("unknown_lookup", message)]})
+        self.assertEqual(
+            self.filter_errors({"client__nam": "x"}),
+            {"filters": [("unknown_field", "Unknown field 'nam' on tests.Client (in 'client__nam').")]},
+        )
+
+    def test_lookup_that_does_not_fit_its_field_is_named(self):
+        """A text or date-part lookup on a relation, and a date-part lookup on a field that is not a date."""
+        relation = "use one of exact, gt, gte, in, isnull, lt, lte, or filter a field of tests.Client."
+        for lookup, value in (("contains", "Cli"), ("iexact", "client 1"), ("range", [1, 2]), ("year", 2026)):
+            message = f"Lookup '{lookup}' does not apply to the relation 'client'; {relation}"
+            self.assertEqual(
+                self.filter_errors({f"client__{lookup}": value}), {"filters": [("invalid_lookup", message)]}
+            )
+        for name, field_type in (("flag__year", "CharField"), ("value__month", "DecimalField")):
+            path, _, lookup = name.rpartition("__")
+            message = f"Lookup '{lookup}' needs a date field; '{path}' is a {field_type}."
+            self.assertEqual(self.filter_errors({name: 3}), {"filters": [("invalid_lookup", message)]})
+        dated = {"report_model": "tests.SimpleSales", "columns": [VALUE_SUM], "filters": {"doc_date__month": 2}}
+        self.assertEqual(compact_response(self.run_spec(dated))["totals"], {"value_sum": "600"})
+
+    def test_relation_filter_value_that_matches_no_row_is_named(self):
+        """A label or a value the related model's key cannot hold names the model and what to pass."""
+        hint = "pass an id or its exact name."
+        self.assertEqual(
+            self.filter_errors({"client_id": "No such client"}),
+            {"filters": [("invalid", f"'No such client' matches no tests.Client (in 'client_id'); {hint}")]},
+        )
+        self.assertEqual(
+            self.filter_errors({"client__in": ["Client 1", "Nobody", [1]]}),
+            {
+                "filters": [
+                    ("invalid", f"'Nobody' matches no tests.Client (in 'client__in'); {hint}"),
+                    ("invalid", f"[1] matches no tests.Client (in 'client__in'); {hint}"),
+                ]
+            },
+        )
+        self.assertEqual(
+            self.filter_errors({"client__gt": "abc"}),
+            {"filters": [("invalid", f"'abc' matches no tests.Client (in 'client__gt'); {hint}")]},
+        )
+        named = {"report_model": "tests.SimpleSales", "columns": [VALUE_SUM], "filters": {"client": "client 2"}}
+        self.assertEqual(compact_response(self.run_spec(named))["totals"], {"value_sum": "600"})
+
+    def test_numbers_outside_the_database_range_are_named(self):
+        """An integer the column cannot hold is an invalid value on its key, in filters and crosstab_ids."""
+        huge = 10**30
+        self.assertEqual(
+            self.filter_errors({"id__in": [huge]}),
+            {"filters": [("invalid", f"{huge} is not a valid value for 'id'.")]},
+        )
+        self.assertEqual(
+            self.filter_errors({"client": huge}),
+            {"filters": [("invalid", f"{huge} matches no tests.Client (in 'client'); pass an id or its exact name.")]},
+        )
+        self.assertEqual(
+            self.filter_errors({"doc_date__year": huge}),
+            {"filters": [("invalid", "'doc_date__year' takes an integer from 1 to 9999.")]},
+        )
+
+    def test_empty_filter_value_points_to_isnull(self):
+        """None is a value for exact only; any other lookup names isnull."""
+        for name, path in (("value__gte", "value"), ("flag__contains", "flag"), ("client__gt", "client")):
+            message = f"'{name}' takes a value; use '{path}__isnull' for empty values."
+            self.assertEqual(self.filter_errors({name: None}), {"filters": [("invalid", message)]})
+        empty = {"report_model": "tests.SimpleSales", "columns": [VALUE_SUM], "filters": {"created_at": None}}
+        self.assertEqual(compact_response(self.run_spec(empty))["totals"], {"value_sum": "1500"})
+
+    def test_crosstab_ids_are_checked_against_the_crosstab_field(self):
+        """A crosstab id of the wrong type is an error on crosstab_ids."""
+        base = {"report_model": "tests.SimpleSales", "group_by": "product", "crosstab_columns": [VALUE_SUM]}
+        for crosstab_field, bad in (("client", "Client 1"), ("client", [1]), ("client", 10**30), ("doc_date", "soon")):
+            spec = {**base, "crosstab_field": crosstab_field, "crosstab_ids": [bad]}
+            message = f"{bad!r} is not a valid value for '{crosstab_field}'."
+            self.assertEqual(self.errors(spec), {"crosstab_ids": [("invalid", message)]})
+        by_sex = {**base, "crosstab_field": "client__sex", "crosstab_ids": ["MALE"]}
+        self.assertEqual(compact_response(self.run_spec(by_sex))["rows"], [["Product 1", "300"]])
+
+    def test_group_by_takes_one_field_path(self):
+        """A list is refused by name; a foreign key's column name groups by the relation."""
+        spec = {"report_model": "tests.SimpleSales", "group_by": ["client"], "columns": [VALUE_SUM]}
+        self.assertEqual(self.errors(spec), {"group_by": [("invalid", "Expected a field path, got ['client'].")]})
+        compact = compact_response(self.run_spec({**spec, "group_by": "client_id"}))
+        self.assertEqual(compact["rows"], [["Client 1", "300"], ["Client 2", "600"], ["Client 3", "900"]])
+
+    def test_field_path_with_an_empty_part_is_named(self):
+        """A registered computation name in a list report and a trailing '__' are not field paths."""
+        spec = {"report_model": "tests.SimpleSales", "kind": "list", "columns": ["__total__"]}
+        self.assertEqual(self.errors(spec), {"columns": [("invalid", "Expected a field path, got '__total__'.")]})
+        self.assertEqual(
+            self.filter_errors({"client__": 1}), {"filters": [("invalid", "Expected a field path, got 'client__'.")]}
+        )
+
+    def test_time_series_past_the_last_calendar_year_is_named(self):
+        """A period that would end after the year 9999 is an error on end_date."""
+        spec = {
+            "report_model": "tests.SimpleSales",
+            "date_field": "doc_date",
+            "start_date": "9999-12-01",
+            "end_date": "9999-12-31",
+            "time_series_pattern": "monthly",
+            "time_series_columns": [VALUE_SUM],
+        }
+        message = "The time series runs past the year 9999; use an earlier end_date."
+        self.assertEqual(self.errors(spec), {"end_date": [("invalid", message)]})

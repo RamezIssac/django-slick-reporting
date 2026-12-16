@@ -161,7 +161,9 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
     ``group_by`` is a relation (``name``, ``email``), else on ``report_model``. A computation column is
     ``{"method": "Sum|Avg|Count|Min|Max", "field": "<path on report_model>", "name": ..., "verbose_name": ...}``
     or a registered computation field name such as ``__total__``. ``Sum`` and ``Avg`` need a numeric field;
-    ``Sum`` and ``Count`` columns are summable.
+    ``Sum`` and ``Count`` columns are summable. ``Min`` and ``Max`` take a numeric, date or text field: on a
+    date or text field the column carries that type (``date``, ``datetime`` or ``text`` in
+    ``compact_response()``) and a cell without rows is empty.
 ``date_field``, ``start_date``, ``end_date``
     ``date_field`` is a date or datetime field path; the dates are ISO strings and a date-only ``end_date``
     covers the whole day. Missing dates take the report defaults.
@@ -184,6 +186,8 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
     ``lte``, ``range``, ``isnull``, ``contains``, ``icontains``, ``startswith``, ``istartswith``, ``endswith``,
     ``iendswith``, ``year``, ``month``, ``day``. ``in`` and ``range`` take a list. Values of a primary key
     lookup (``client``, ``client_id__in``) may be labels such as ``"Client 1"``; they are resolved to ids.
+    A relation takes ``exact``, ``in``, ``gt``, ``gte``, ``lt``, ``lte`` and ``isnull``; ``year``, ``month`` and
+    ``day`` take a date field. ``null`` is a value for ``exact`` only; ``isnull`` filters empty values.
 
 Validation runs before any query:
 
@@ -197,7 +201,12 @@ Validation runs before any query:
   ``describe_dynamic_report_models()`` leaves excluded models out, along with the relations pointing to them.
 * An unknown ``report_model`` names the closest model the spec may use, by model name:
   ``Unknown model 'cash.ClientPayment'; did you mean 'payment.ClientPayment'?``.
-* Filter values are checked against their field (``value__gte: "abc"`` is rejected).
+* Filter values are checked against their field (``value__gte: "abc"`` is rejected), ``crosstab_ids`` against
+  the crosstab field.
+* Every error names its spec key and what to pass. A lookup outside the list has code ``unknown_lookup``
+  (``Unknown lookup 'like' in 'client__name__like'; use one of contains, day, ...``), a lookup its field does
+  not take has code ``invalid_lookup``, and a relation value that is neither an id nor a label of a row reads
+  ``'Nobody' matches no sales.Client (in 'client'); pass an id or its exact name.``
 * A report computes at most 500 computation columns (columns, plus time series and crosstab columns
   repeated per period and value), else code ``too_large``. On a crosstab, this check runs after the
   queries that find the crosstab values and their labels.
