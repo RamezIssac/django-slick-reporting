@@ -185,9 +185,10 @@ def _filter_shape_error(name, path, lookup, value):
         return f"'{name}' takes a list of two values."
     if lookup not in ("in", "range") and isinstance(value, (list, dict)):
         return f"'{name}' takes a single value."
-    low, high = DATE_PART_RANGES.get(lookup, (0, 0))
-    if high and not all(isinstance(item, int) and low <= item <= high for item in values):
-        return f"'{name}' takes an integer from {low} to {high}."
+    if lookup in DATE_PART_RANGES:
+        low, high = DATE_PART_RANGES[lookup]
+        if not all(isinstance(item, int) and low <= item <= high for item in values):
+            return f"'{name}' takes an integer from {low} to {high}."
     return None
 
 
