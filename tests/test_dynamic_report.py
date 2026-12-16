@@ -749,12 +749,31 @@ class DynamicReportNamedErrorsTest(BaseTestData, TestCase):
         empty = {"report_model": "tests.SimpleSales", "columns": [VALUE_SUM], "filters": {"created_at": None}}
         self.assertEqual(compact_response(self.run_spec(empty))["totals"], {"value_sum": "1500"})
 
+    def test_filter_value_shapes_are_named(self):
+        """isnull takes a boolean, range two values, any other lookup but in a single value."""
+        for name, value, takes in (
+            ("created_at__isnull", "yes", "true or false"),
+            ("value__range", [1], "a list of two values"),
+            ("value__range", 5, "a list of two values"),
+            ("value__gte", [1, 2], "a single value"),
+            ("flag", {"is": "sales"}, "a single value"),
+            ("doc_date__month", "3", "an integer from 1 to 9999"),
+            ("doc_date__day", 0, "an integer from 1 to 9999"),
+        ):
+            self.assertEqual(self.filter_errors({name: value}), {"filters": [("invalid", f"'{name}' takes {takes}.")]})
+        ranged = {"report_model": "tests.SimpleSales", "columns": [VALUE_SUM], "filters": {"value__range": [150, 250]}}
+        self.assertEqual(compact_response(self.run_spec(ranged))["totals"], {"value_sum": "600"})
+
     def test_crosstab_ids_are_checked_against_the_crosstab_field(self):
         """A crosstab id of the wrong type is an error on crosstab_ids."""
         base = {"report_model": "tests.SimpleSales", "group_by": "product", "crosstab_columns": [VALUE_SUM]}
         for crosstab_field, bad in (("client", "Client 1"), ("client", [1]), ("client", 10**30), ("doc_date", "soon")):
             spec = {**base, "crosstab_field": crosstab_field, "crosstab_ids": [bad]}
             message = f"{bad!r} is not a valid value for '{crosstab_field}'."
+            self.assertEqual(self.errors(spec), {"crosstab_ids": [("invalid", message)]})
+        for not_a_short_list in ("MALE", list(range(51))):
+            spec = {**base, "crosstab_field": "client", "crosstab_ids": not_a_short_list}
+            message = "Expected a list of at most 50 values."
             self.assertEqual(self.errors(spec), {"crosstab_ids": [("invalid", message)]})
         by_sex = {**base, "crosstab_field": "client__sex", "crosstab_ids": ["MALE"]}
         self.assertEqual(compact_response(self.run_spec(by_sex))["rows"], [["Product 1", "300"]])
