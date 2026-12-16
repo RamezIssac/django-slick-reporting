@@ -668,9 +668,22 @@ class DynamicReportNamedErrorsTest(BaseTestData, TestCase):
             self.errors({**base, "columns": [{"method": "Max", "field": "client"}]}),
             {"columns": [("invalid", "Max needs a number, date or text field; 'client' is a ForeignKey.")]},
         )
-        compact = compact_response(self.run_spec({**base, "columns": [{"method": "Max", "field": "value"}]}))
-        self.assertEqual(compact["columns"][1]["type"], "number")
-        self.assertEqual(compact["rows"][0], ["Client 1", "100"])
+        self.assertEqual(
+            self.errors({**base, "columns": [{"method": "Sum", "field": "flag"}]}),
+            {"columns": [("invalid", "Sum needs a numeric field; 'flag' is not numeric.")]},
+        )
+        columns = [{"method": "Max", "field": "value"}, {"method": "Count", "field": "flag"}]
+        compact = compact_response(self.run_spec({**base, "columns": columns}))
+        self.assertEqual([column["type"] for column in compact["columns"]], ["text", "number", "number"])
+        self.assertEqual(compact["rows"][0], ["Client 1", "100", "3"])
+        self.assertEqual(compact["totals"], {"count__flag": "9"})
+        self.assertEqual(
+            DYNAMIC_REPORT_SPEC_SCHEMA["properties"]["columns"]["items"]["oneOf"][1]["properties"]["method"],
+            {
+                "enum": ["Avg", "Count", "Max", "Min", "Sum"],
+                "description": "Sum and Avg take a numeric field; Min and Max a numeric, date or text field.",
+            },
+        )
 
     def test_unknown_lookup_is_named_with_the_allowed_lookups(self):
         """A lookup outside the allowed list reads as a lookup, not as a relation or a field."""
@@ -686,6 +699,12 @@ class DynamicReportNamedErrorsTest(BaseTestData, TestCase):
             self.filter_errors({"client__nam": "x"}),
             {"filters": [("unknown_field", "Unknown field 'nam' on tests.Client (in 'client__nam').")]},
         )
+        codes = [code for code, _ in self.filter_errors({"value__regex": ".", "value__gte": "abc"})["filters"]]
+        self.assertEqual(codes, ["unknown_lookup", "invalid"])
+        no_contact = {"client__contact__isnull": True}
+        spec = {"report_model": "tests.SimpleSales", "columns": [VALUE_SUM], "filters": no_contact}
+        compact = compact_response(self.run_spec(spec, allowed_models=[*ALLOWED, "tests.Contact"]))
+        self.assertEqual(compact["totals"], {"value_sum": "0"})
 
     def test_lookup_that_does_not_fit_its_field_is_named(self):
         """A text or date-part lookup on a relation, and a date-part lookup on a field that is not a date."""
@@ -738,7 +757,7 @@ class DynamicReportNamedErrorsTest(BaseTestData, TestCase):
         )
         self.assertEqual(
             self.filter_errors({"doc_date__year": huge}),
-            {"filters": [("invalid", "'doc_date__year' takes an integer from 1 to 9999.")]},
+            {"filters": [("invalid", "'doc_date__year' takes an integer from 2 to 9998.")]},
         )
 
     def test_empty_filter_value_points_to_isnull(self):
@@ -746,8 +765,12 @@ class DynamicReportNamedErrorsTest(BaseTestData, TestCase):
         for name, path in (("value__gte", "value"), ("flag__contains", "flag"), ("client__gt", "client")):
             message = f"'{name}' takes a value; use '{path}__isnull' for empty values."
             self.assertEqual(self.filter_errors({name: None}), {"filters": [("invalid", message)]})
-        empty = {"report_model": "tests.SimpleSales", "columns": [VALUE_SUM], "filters": {"created_at": None}}
-        self.assertEqual(compact_response(self.run_spec(empty))["totals"], {"value_sum": "1500"})
+        base = {"report_model": "tests.SimpleSales", "columns": [VALUE_SUM]}
+        for filters, total in (({"created_at": None}, "1500"), ({"created_at__iexact": None}, "1500")):
+            self.assertEqual(
+                compact_response(self.run_spec({**base, "filters": filters}))["totals"]["value_sum"], total
+            )
+        self.assertEqual(compact_response(self.run_spec({**base, "filters": {"value__in": None}}))["row_count"], 1)
 
     def test_filter_value_shapes_are_named(self):
         """isnull takes a boolean, range two values, any other lookup but in a single value."""
@@ -757,12 +780,26 @@ class DynamicReportNamedErrorsTest(BaseTestData, TestCase):
             ("value__range", 5, "a list of two values"),
             ("value__gte", [1, 2], "a single value"),
             ("flag", {"is": "sales"}, "a single value"),
-            ("doc_date__month", "3", "an integer from 1 to 9999"),
-            ("doc_date__day", 0, "an integer from 1 to 9999"),
+            ("doc_date__month", "3", "an integer from 1 to 12"),
+            ("doc_date__month", 13, "an integer from 1 to 12"),
+            ("doc_date__day", 0, "an integer from 1 to 31"),
+            ("doc_date__day", 32, "an integer from 1 to 31"),
+            ("doc_date__year", 1, "an integer from 2 to 9998"),
+            ("doc_date__year", 9999, "an integer from 2 to 9998"),
         ):
             self.assertEqual(self.filter_errors({name: value}), {"filters": [("invalid", f"'{name}' takes {takes}.")]})
-        ranged = {"report_model": "tests.SimpleSales", "columns": [VALUE_SUM], "filters": {"value__range": [150, 250]}}
-        self.assertEqual(compact_response(self.run_spec(ranged))["totals"], {"value_sum": "600"})
+        base = {"report_model": "tests.SimpleSales", "columns": [VALUE_SUM]}
+        for filters, total in (
+            ({"value__range": [150, 250]}, "600"),
+            ({"doc_date__month": 1}, "600"),
+            ({"doc_date__month": 12, "doc_date__day": 31}, "0"),
+            ({"doc_date__day": 2}, "1800"),
+            ({"doc_date__year": 2}, "0"),
+            ({"doc_date__year": 9998}, "0"),
+        ):
+            self.assertEqual(
+                compact_response(self.run_spec({**base, "filters": filters}))["totals"]["value_sum"], total
+            )
 
     def test_crosstab_ids_are_checked_against_the_crosstab_field(self):
         """A crosstab id of the wrong type is an error on crosstab_ids."""
@@ -805,3 +842,19 @@ class DynamicReportNamedErrorsTest(BaseTestData, TestCase):
         }
         message = "The time series runs past the year 9999; use an earlier end_date."
         self.assertEqual(self.errors(spec), {"end_date": [("invalid", message)]})
+
+    def test_time_series_period_cap_counts_whole_periods(self):
+        """Three months ending on a period boundary are three periods: at the cap they run, above it they do not."""
+        spec = {
+            "report_model": "tests.SimpleSales",
+            "date_field": "doc_date",
+            "start_date": f"{year}-01-01",
+            "end_date": f"{year}-04-01T00:00:00",
+            "time_series_pattern": "monthly",
+            "time_series_columns": [VALUE_SUM],
+        }
+        response = run_dynamic_report(spec, self.request, allowed_models=ALLOWED, max_time_series_periods=3)
+        self.assertEqual(len(compact_response(response)["columns"]), 3)
+        with self.assertRaises(ValidationError) as caught:
+            run_dynamic_report(spec, self.request, allowed_models=ALLOWED, max_time_series_periods=2)
+        self.assertEqual(caught.exception.error_dict["time_series_pattern"][0].code, "too_many_periods")

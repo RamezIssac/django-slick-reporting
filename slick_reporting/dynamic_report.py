@@ -60,7 +60,8 @@ FILTER_LOOKUPS = {
 }
 COERCED_LOOKUPS = {"exact", "in", "gt", "gte", "lt", "lte", "range"}
 RELATION_LOOKUPS = {"exact", "in", "gt", "gte", "lt", "lte", "isnull"}
-DATE_PART_LOOKUPS = {"year", "month", "day"}
+# A time zone shifts the first and the last calendar year past the dates the database can hold.
+DATE_PART_RANGES = {"year": (2, 9998), "month": (1, 12), "day": (1, 31)}
 NONE_LOOKUPS = {"exact", "iexact", "in"}
 SUMMABLE_METHODS = {"Sum", "Count"}
 NUMERIC_ONLY_METHODS = {"Sum", "Avg"}
@@ -184,8 +185,9 @@ def _filter_shape_error(name, path, lookup, value):
         return f"'{name}' takes a list of two values."
     if lookup not in ("in", "range") and isinstance(value, (list, dict)):
         return f"'{name}' takes a single value."
-    if lookup in DATE_PART_LOOKUPS and not all(isinstance(item, int) and 0 < item <= 9999 for item in values):
-        return f"'{name}' takes an integer from 1 to 9999."
+    low, high = DATE_PART_RANGES.get(lookup, (0, 0))
+    if high and not all(isinstance(item, int) and low <= item <= high for item in values):
+        return f"'{name}' takes an integer from {low} to {high}."
     return None
 
 
@@ -472,7 +474,7 @@ class _SpecValidator:
             )
             self.add_error("filters", message, code="invalid_lookup")
             return value
-        if lookup in DATE_PART_LOOKUPS and not isinstance(field, DateField):
+        if lookup in DATE_PART_RANGES and not isinstance(field, DateField):
             message = f"Lookup '{lookup}' needs a date field; '{path}' is a {field.get_internal_type()}."
             self.add_error("filters", message, code="invalid_lookup")
             return value

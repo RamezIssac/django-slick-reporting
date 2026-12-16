@@ -186,8 +186,8 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
     ``lte``, ``range``, ``isnull``, ``contains``, ``icontains``, ``startswith``, ``istartswith``, ``endswith``,
     ``iendswith``, ``year``, ``month``, ``day``. ``in`` and ``range`` take a list. Values of a primary key
     lookup (``client``, ``client_id__in``) may be labels such as ``"Client 1"``; they are resolved to ids.
-    A relation takes ``exact``, ``in``, ``gt``, ``gte``, ``lt``, ``lte`` and ``isnull``; ``year``, ``month`` and
-    ``day`` take a date field. ``null`` is a value for ``exact`` only; ``isnull`` filters empty values.
+    A relation takes ``exact``, ``in``, ``gt``, ``gte``, ``lt``, ``lte`` and ``isnull``; ``year`` (2 to 9998),
+    ``month`` and ``day`` take a date field. ``null`` is a value for ``exact`` only; ``isnull`` filters empty values.
 
 Validation runs before any query:
 
