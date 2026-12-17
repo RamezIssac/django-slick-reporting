@@ -167,8 +167,10 @@ def _is_value_of(field, item):
     try:
         value = field.to_python(item)
         if isinstance(field, IntegerField):
-            # An integer field's validators hold the range of its database column.
+            # The validators hold the column's range; Django 4.2 gives SQLite none, 64 bits bound every backend.
             field.run_validators(value)
+            if not -(2**63) <= value < 2**63:
+                return False
     except (ValidationError, TypeError, ValueError, AttributeError):
         return False
     return True
