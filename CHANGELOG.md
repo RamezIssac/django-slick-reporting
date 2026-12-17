@@ -86,6 +86,10 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+- A built-in time series pattern stops its last column at the report's end date: a monthly report from
+  1 to 15 July totals those days. The column covered the whole month while the rows were the groups active
+  in the window. Column names are unchanged and `period` ends on the report's last day; `custom` dates keep
+  their own bounds.
 - A dynamic `group_by` report starts its rows with the group's label column when `columns` lacks it:
   the `group_by` value, else the related model's `name`, else `group_label` (its `str()`). The rows had no
   label.

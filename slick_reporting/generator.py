@@ -860,7 +860,7 @@ class ReportGenerator(ReportGeneratorAPI):
                         "verbose_name": self.get_time_series_field_verbose_name(magic_field_class, dt, index, series),
                         "ref": magic_field_class,
                         "start_date": dt[0],
-                        "end_date": dt[1],
+                        "end_date": self._period_end(dt[1]),
                         "source": "magic_field" if magic_field_class else "",
                         "is_summable": magic_field_class.is_summable,
                         "type": magic_field_class.type,
@@ -868,15 +868,19 @@ class ReportGenerator(ReportGeneratorAPI):
                 )
 
             # append the crosstab fields, if they exist, on the time_series
-            if self._crosstab_parsed_columns:
-                for parsed_col in self._crosstab_parsed_columns:
-                    parsed_col = parsed_col.copy()
-                    parsed_col["name"] = parsed_col["name"] + "TS" + dt[1].strftime("%Y%m%d")
-                    parsed_col["start_date"] = dt[0]
-                    parsed_col["end_date"] = dt[1]
-                    _values.append(parsed_col)
+            for parsed_col in self._crosstab_parsed_columns:
+                parsed_col = parsed_col.copy()
+                parsed_col["name"] = parsed_col["name"] + "TS" + dt[1].strftime("%Y%m%d")
+                parsed_col["start_date"] = dt[0]
+                parsed_col["end_date"] = self._period_end(dt[1])
+                _values.append(parsed_col)
 
         return _values
+
+    def _period_end(self, end):
+        """Where a time series column stops: a built-in pattern's period at the report's end date at the latest,
+        custom dates at their own end. The column name keeps the whole period's end."""
+        return end if self.time_series_pattern == "custom" else min(end, self.end_date)
 
     def get_time_series_field_verbose_name(self, computation_class, date_period, index, series, pattern=None):
         """

@@ -8,7 +8,7 @@ from slick_reporting.fields import ComputationField
 from slick_reporting.generator import ReportGenerator, ListViewReportGenerator
 from slick_reporting.helpers import get_foreign_keys
 from .models import OrderLine, ComplexSales
-from .models import SimpleSales, Client
+from .models import SimpleSales, Client, Product
 from .report_generators import (
     GeneratorWithAttrAsColumn,
     CrosstabOnClient,
@@ -743,3 +743,79 @@ class TestTimeSeriesPeriod(TestCase):
 
     def test_a_period_ending_after_midnight_covers_its_end_day(self):
         self.assertEqual(ReportGenerator._last_day_of_period(datetime(2026, 2, 1, 12)), date(2026, 2, 1))
+
+
+class TestTimeSeriesWindowEnd(TestCase):
+    """A built-in time series pattern stops its last column at the report's end date."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.buyer = Client.objects.create(name="Buyer")
+        product = Product.objects.create(name="Widget", category="small")
+        for day, quantity in ((5, 1), (20, 4)):
+            SimpleSales.objects.create(
+                doc_date=datetime(2026, 7, day, 12), client=cls.buyer, product=product, quantity=quantity, price=100
+            )
+
+    def report(self, **kwargs):
+        """A monthly series of the sales value per client, with its total beside it."""
+        options = {
+            "report_model": SimpleSales,
+            "date_field": "doc_date",
+            "group_by": "client",
+            "columns": ["name", "__time_series__", "__total__"],
+            "time_series_pattern": "monthly",
+            "time_series_columns": ["__total__"],
+            "start_date": datetime(2026, 7, 1),
+            **kwargs,
+        }
+        return ReportGenerator(**options)
+
+    def test_a_window_ending_inside_a_month_totals_that_window_only(self):
+        report = self.report(end_date=datetime(2026, 7, 15, 23, 59, 59))
+        [row] = report.get_report_data()
+        self.assertEqual(row["__total__TS20260801"], 100)
+        self.assertEqual(row["__total__TS20260801"], row["__total__"])
+        [july] = [col for col in report.get_columns_data() if "period" in col]
+        self.assertEqual(july["period"], {"start": date(2026, 7, 1), "end": date(2026, 7, 15)})
+
+    def test_a_window_ending_on_a_period_bound_keeps_the_whole_period(self):
+        report = self.report(end_date=datetime(2026, 8, 1))
+        [row] = report.get_report_data()
+        self.assertEqual(row["__total__TS20260801"], 500)
+        [july] = [col for col in report.get_columns_data() if "period" in col]
+        self.assertEqual(july["period"], {"start": date(2026, 7, 1), "end": date(2026, 7, 31)})
+
+    def test_the_last_of_several_months_stops_at_the_end_date(self):
+        report = self.report(start_date=datetime(2026, 6, 1), end_date=datetime(2026, 7, 10))
+        [row] = report.get_report_data()
+        self.assertEqual((row["__total__TS20260701"], row["__total__TS20260801"]), (0, 100))
+
+    def test_a_daily_series_keeps_one_column_per_day(self):
+        report = self.report(
+            time_series_pattern="daily", start_date=datetime(2026, 7, 4), end_date=datetime(2026, 7, 5, 23, 59, 59)
+        )
+        [row] = report.get_report_data()
+        self.assertEqual((row["__total__TS20260705"], row["__total__TS20260706"]), (0, 100))
+
+    def test_a_crosstab_column_in_a_series_stops_at_the_end_date(self):
+        report = self.report(
+            group_by="product",
+            columns=["name", "__time_series__"],
+            crosstab_field="client",
+            crosstab_columns=["__total__"],
+            crosstab_ids=[self.buyer.pk],
+            crosstab_compute_remainder=False,
+            end_date=datetime(2026, 7, 15, 23, 59, 59),
+        )
+        [row] = report.get_report_data()
+        self.assertEqual(row[f"__total__CT{self.buyer.pk}TS20260801"], 100)
+
+    def test_custom_dates_keep_their_own_bounds(self):
+        report = self.report(
+            time_series_pattern="custom",
+            time_series_custom_dates=[(datetime(2026, 7, 1), datetime(2026, 8, 1))],
+            end_date=datetime(2026, 7, 15, 23, 59, 59),
+        )
+        [row] = report.get_report_data()
+        self.assertEqual(row["__total__TS20260801"], 500)
