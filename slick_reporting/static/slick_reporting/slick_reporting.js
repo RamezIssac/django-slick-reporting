@@ -61,6 +61,15 @@
                 total_container[columns[i]] += parseFloat(val);
             }
         }
+        // Strip floating-point noise (e.g. 0.1+0.2 → 0.30000000000004).
+        // toPrecision(14) preserves up to 14 significant digits — enough for any
+        // realistic financial value — while dropping binary-representation artifacts.
+        for (let i = 0; i < columns.length; i++) {
+            let v = total_container[columns[i]];
+            if (typeof v === 'number' && isFinite(v) && v !== 0) {
+                total_container[columns[i]] = parseFloat(v.toPrecision(14));
+            }
+        }
         return total_container;
     }
 
@@ -157,6 +166,30 @@
     }
 
 
+    let _numberFormatCache = {};
+
+    function formatNumber(value, fmt) {
+        if (value === null || value === undefined || value === '') return '';
+        let num = parseFloat(value);
+        if (isNaN(num)) return value;
+        let cacheKey = JSON.stringify(fmt);
+        if (!_numberFormatCache[cacheKey]) {
+            _numberFormatCache[cacheKey] = fmt.use_locale
+                ? new Intl.NumberFormat(undefined, {
+                    minimumFractionDigits: fmt.decimal_places,
+                    maximumFractionDigits: fmt.decimal_places,
+                })
+                : '__manual__';
+        }
+        if (fmt.use_locale) {
+            return _numberFormatCache[cacheKey].format(num);
+        }
+        let fixed = num.toFixed(fmt.decimal_places);
+        let parts = fixed.split('.');
+        parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, fmt.thousands_separator);
+        return parts.join('.');
+    }
+
     $.slick_reporting = {
         'getObjFromArray': getObjFromArray,
         'calculateTotalOnObjectArray': calculateTotalOnObjectArray,
@@ -166,8 +199,10 @@
         'escapeHtml': escapeHtml,
         "executeFunctionByName": executeFunctionByName,
         "get_xpath": get_xpath,
+        "formatNumber": formatNumber,
         defaults: {
             total_label: 'Total',
+            number_format: null,
         }
 
     }
