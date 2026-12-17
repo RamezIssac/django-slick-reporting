@@ -1,10 +1,10 @@
 import datetime
 from unittest import skip
-from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.db.models import Count, Q
+from django.db.models import Count, Q, Sum
 from django.test import RequestFactory, TestCase, override_settings
+
 from django.urls import reverse
 from django.utils.timezone import now
 
@@ -12,7 +12,7 @@ from slick_reporting.fields import ComputationField, BalanceReportField
 from slick_reporting.generator import ReportGenerator
 from slick_reporting.templatetags.slick_reporting_tags import get_widget
 from slick_reporting.views import ReportView
-from slick_reporting.registry import field_registry
+from slick_reporting.registry import ReportFieldRegistry, field_registry
 from tests.report_generators import (
     ClientTotalBalance,
     ProductClientSalesMatrix2,
@@ -403,20 +403,12 @@ class ReportTest(BaseTestData, TestCase):
         self.assertEqual(data[0]["__total__CT%s" % self.client1.pk], 300)
         self.assertEqual(data[0]["__total__CT%s" % self.client2.pk], 600)
 
-    def test_show_empty_records(self):
-        report = report_generators.ClientTotalBalance()
-        data = report.get_report_data()
-        with_show_empty_len = len(data)
-        wo_show_empty = report_generators.ClientTotalBalance(show_empty_records=False)
-        self.assertNotEqual(with_show_empty_len, wo_show_empty)
-        # self.assertEqual(data[0].get('__balance__'), 300, data[0])
+    def test_show_empty_records_is_deprecated(self):
+        with self.assertWarns(DeprecationWarning):
+            ClientTotalBalance(show_empty_records=False)
 
     def test_filters(self):
-        report = ClientTotalBalance(kwargs_filters={"client": self.client1.pk}, show_empty_records=True)
-        data = report.get_report_data()
-        self.assertEqual(len(data), 1, data)
-
-        report = ClientTotalBalance(kwargs_filters={"client": self.client1.pk}, show_empty_records=False)
+        report = ClientTotalBalance(kwargs_filters={"client": self.client1.pk})
         data = report.get_report_data()
         self.assertEqual(len(data), 1, data)
 
@@ -431,14 +423,14 @@ class ReportTest(BaseTestData, TestCase):
         )
         data = report_generator.get_report_data()
 
-        with patch("slick_reporting.helpers.user_test_function", return_value=True):
-            response = self.client.get(
-                reverse("report-to-field-set"),
-                data={
-                    "client_id": [self.client2.name, self.client1.name],
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
+        self.client.force_login(self.user)
+        response = self.client.get(
+            reverse("report-to-field-set"),
+            data={
+                "client_id": [self.client2.name, self.client1.name],
+            },
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
         self.assertEqual(response.status_code, 200)
 
         response.json()
@@ -446,11 +438,11 @@ class ReportTest(BaseTestData, TestCase):
         # self.assertEqual(view_report_data['data'], data)
 
     def test_filter_as_int_n_list(self):
-        report = ClientTotalBalance(kwargs_filters={"client": self.client1.pk}, show_empty_records=True)
+        report = ClientTotalBalance(kwargs_filters={"client": self.client1.pk})
         data = report.get_report_data()
         self.assertEqual(len(data), 1, data)
 
-        report = ClientTotalBalance(kwargs_filters={"client_id__in": [self.client1.pk]}, show_empty_records=True)
+        report = ClientTotalBalance(kwargs_filters={"client_id__in": [self.client1.pk]})
         data = report.get_report_data()
         self.assertEqual(len(data), 1, data)
 
@@ -480,6 +472,10 @@ class ReportTest(BaseTestData, TestCase):
 
 
 class TestView(BaseTestData, TestCase):
+    def setUp(self):
+        """Log in as a superuser: the default access function needs one when DEBUG is False."""
+        self.client.force_login(self.user)
+
     def test_view(self):
         response = self.client.get(
             reverse("report1"),
@@ -733,6 +729,28 @@ class TestView(BaseTestData, TestCase):
         for row in rows:
             self.assertIn(str(row["name"]), content)
 
+    def test_export_without_a_matching_method_renders_the_page(self):
+        """An ``_export`` value with no callable ``export_<value>`` is ignored, ``export_actions`` included."""
+        for export_option in ["unknown", "actions"]:
+            with self.subTest(export_option=export_option):
+                response = self.client.get(reverse("report1"), data={"_export": export_option})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response["Content-Type"], "text/html; charset=utf-8")
+
+    def test_export_method_error_propagates(self):
+        """An AttributeError raised inside a project's export method reaches the caller."""
+
+        class BrokenPDFExport(views.MonthlyProductSales):
+            export_actions = ["export_pdf"]
+
+            def export_pdf(self, report_data):
+                return report_data.missing_attribute
+
+        request = RequestFactory().get("/", data={"_export": "pdf"})
+        request.user = self.user
+        with self.assertRaisesMessage(AttributeError, "missing_attribute"):
+            BrokenPDFExport.as_view()(request)
+
     def test_date_window_in_response(self):
         response = self.client.get(
             reverse("report1"),
@@ -836,6 +854,30 @@ class TestReportFieldRegistry(TestCase):
 
         name = ComputationField.create(Sum, "value")
         self.assertNotIn(name, field_registry.get_all_report_fields_names())
+
+
+class TestCustomFieldRegistryClass(TestCase):
+    def test_generator_resolves_columns_from_its_field_registry_class(self):
+        custom_registry = ReportFieldRegistry()
+        custom_registry.register(ComputationField.create(Sum, "value", name="__custom_value__"))
+
+        class CustomRegistryReport(ReportGenerator):
+            field_registry_class = custom_registry
+            report_model = SimpleSales
+            date_field = "doc_date"
+            group_by = "client"
+            columns = ["name", "__custom_value__", "__time_series__", "__crosstab__"]
+            time_series_pattern = "monthly"
+            time_series_columns = ["__custom_value__"]
+            crosstab_field = "product"
+            crosstab_columns = ["__custom_value__"]
+
+        self.assertNotIn("__custom_value__", field_registry.get_all_report_fields_names())
+        report = CustomRegistryReport(crosstab_ids=[])
+        names = [c["name"] for c in report.get_list_display_columns()]
+        self.assertIn("__custom_value__", names)
+        self.assertTrue(any(n.startswith("__custom_value__TS") for n in names), names)
+        self.assertTrue(any(n.startswith("__custom_value__CT") for n in names), names)
 
 
 class TestGroupByDate(TestCase):
@@ -1031,3 +1073,31 @@ class TestDocTypeSides(TestCase):
     def test_no_lists_leaves_debit_unfiltered(self):
         row = self._row([], [], columns=("__debit__", "__credit__"))
         self.assertEqual((row["__debit__"], row["__credit__"]), (137, 0))
+
+class TestDebitCreditResolve(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.client1 = Client.objects.create(name="Client 1")
+        cls.product1 = Product.objects.create(name="Product 1")
+        for flag, quantity in (("sales", 30), ("sales", 20), ("sales-return", 7)):
+            SalesWithFlag.objects.create(
+                doc_date=datetime.datetime(year, 1, 1),
+                client=cls.client1,
+                product=cls.product1,
+                quantity=quantity,
+                price=10,
+                flag=flag,
+            )
+
+    def test_resolve_subtracts_credit_from_debit(self):
+        net_field = ComputationField.create(Sum, "value", name="net_of_returns")
+        net_field.plus_side_q = [Q(flag="sales")]
+        net_field.minus_side_q = [Q(flag="sales-return")]
+        report = ReportGenerator(
+            report_model=SalesWithFlag,
+            group_by="client",
+            columns=["name", net_field],
+        )
+        data = report.get_report_data()
+        self.assertEqual(data[0]["net_of_returns"], 430)

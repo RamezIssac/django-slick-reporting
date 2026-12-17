@@ -1,195 +1,114 @@
+// ApexCharts wrapper: turns a columnar report response into ApexCharts options.
+// Entry point: $.slick_reporting.apexcharts.displayChart(data, $elem, chartOptions)
+
 (function ($) {
 
-    let _chart_cache = {};
-
-    function is_timeseries(response, chartOptions) {
-        if (chartOptions.time_series_support === false) return false;
-        return response.metadata.time_series_pattern || '';
+    function plainText(value) {
+        // Row titles may arrive as links; keep their text, parsed in an inert document.
+        if (typeof value !== 'string') return value;
+        return $($.parseHTML(value)).text() || value;
     }
 
-    function is_crosstab(response, chartOptions) {
-        return response.metadata.crosstab_model || '';
+    function toNumber(value) {
+        // Report values may be strings or null; charts need numbers.
+        return parseFloat(value) || 0;
     }
 
-    function dataArrayToObject(data, key) {
-        let output = {};
-        for (let i = 0; i < data.length; i++) {
-            output[data[i][key]] = data[i];
-        }
-        return output;
-    }
-
-    function stripHtml(txt) {
-        try { return $($.parseHTML(txt)).text() || txt; } catch (e) { return txt; }
-    }
-
-    function resolveDataSourceCols(response, dataSource) {
-        // Returns a map of { sourceField: [matching column names] }
-        let sources = Array.isArray(dataSource) ? dataSource : [dataSource];
-        let map = {};
-        sources.forEach(function (src) {
-            map[src] = [];
+    function getSeriesColumnNames(response, dataSource) {
+        // The report columns computed from each data_source field: one per period or crosstab id.
+        let names = [];
+        dataSource.forEach(function (source) {
             response.columns.forEach(function (col) {
-                if (col.computation_field === src) map[src].push(col.name);
+                if (col.computation_field === source) names.push(col.name);
             });
         });
-        return map;
+        return names;
     }
 
-    function get_normal_data(response, chartOptions) {
-        let categories = [];
-        let seriesData = [];
-        let dataSource = Array.isArray(chartOptions.data_source) ? chartOptions.data_source[0] : chartOptions.data_source;
-        response.data.forEach(function (row) {
-            categories.push(stripHtml(row[chartOptions.title_source]));
-            seriesData.push(parseFloat(row[dataSource]) || 0);
-        });
-        return {
-            series: [{name: chartOptions.title, data: seriesData}],
-            categories: categories,
-        };
-    }
+    function extractSeries(response, chartOptions) {
+        // Returns {categories, series: [{name, data}]} for the group-by, time series and crosstab shapes.
+        let dataSource = [].concat(chartOptions.data_source);
+        let titleValues = response.data[[].concat(chartOptions.title_source)[0]] || [];
+        let rowCount = $.slick_reporting.getReportRowCount(response);
+        let metadata = response.metadata || {};
+        let isTimeSeries = chartOptions.time_series_support !== false && !!metadata.time_series_pattern;
+        let rowTitles = [];
+        for (let i = 0; i < rowCount; i++) rowTitles.push(plainText(titleValues[i]));
 
-    function get_time_series_data(response, chartOptions) {
-        let categories = response.metadata.time_series_column_verbose_names;
-        let apexSeries = [];
-        let colMap = resolveDataSourceCols(response, chartOptions.data_source);
-        let allCols = Object.values(colMap).reduce(function (a, b) { return a.concat(b); }, []);
-
-        if (chartOptions.plot_total) {
-            let totals = $.slick_reporting.calculateTotalOnObjectArray(response.data, allCols);
-            apexSeries.push({
-                name: chartOptions.title,
-                data: allCols.map(function (col) { return parseFloat(totals[col]) || 0; }),
+        if (!isTimeSeries && !metadata.crosstab_model) {
+            let verboseNames = {};
+            response.columns.forEach(function (col) {
+                verboseNames[col.name] = col.verbose_name;
             });
-        } else {
-            response.data.forEach(function (row) {
-                let data = [];
-                allCols.forEach(function (col) { data.push(parseFloat(row[col]) || 0); });
-                apexSeries.push({name: stripHtml(row[chartOptions.title_source]), data: data});
-            });
-        }
-        return {series: apexSeries, categories: categories};
-    }
-
-    function get_crosstab_data(response, chartOptions) {
-        let categories = response.metadata.crosstab_column_verbose_names;
-        let apexSeries = [];
-        let colMap = resolveDataSourceCols(response, chartOptions.data_source);
-        let allCols = Object.values(colMap).reduce(function (a, b) { return a.concat(b); }, []);
-        let colDict = dataArrayToObject(response.columns, 'name');
-
-        if (chartOptions.plot_total) {
-            let totals = $.slick_reporting.calculateTotalOnObjectArray(response.data, allCols);
-            allCols.forEach(function (col) {
-                apexSeries.push({name: colDict[col].verbose_name, data: [parseFloat(totals[col]) || 0]});
-            });
-        } else {
-            response.data.forEach(function (row) {
-                let data = [];
-                allCols.forEach(function (col) { data.push(parseFloat(row[col]) || 0); });
-                apexSeries.push({name: stripHtml(row[chartOptions.title_source]), data: data});
-            });
-        }
-        return {series: apexSeries, categories: categories};
-    }
-
-    function createChartObject(response, chartOptions) {
-        response = $.extend({}, response, {data: $.slick_reporting.dataToRows(response)});
-        let chartType = chartOptions.type || 'bar';
-
-        if (chartType === 'pie') {
-            let pieData = is_timeseries(response, chartOptions)
-                ? (function () {
-                    let colMap = resolveDataSourceCols(response, chartOptions.data_source);
-                    let allCols = Object.values(colMap).reduce(function (a, b) { return a.concat(b); }, []);
-                    let totals = $.slick_reporting.calculateTotalOnObjectArray(response.data, allCols);
-                    return {
-                        series: allCols.map(function (col) { return parseFloat(totals[col]) || 0; }),
-                        labels: response.metadata.time_series_column_verbose_names,
-                    };
-                })()
-                : (function () {
-                    let src = Array.isArray(chartOptions.data_source) ? chartOptions.data_source[0] : chartOptions.data_source;
-                    let series = [], labels = [];
-                    response.data.forEach(function (row) {
-                        labels.push(stripHtml(row[chartOptions.title_source]));
-                        series.push(parseFloat(row[src]) || 0);
-                    });
-                    return {series: series, labels: labels};
-                })();
-
             return {
-                chart: {type: 'pie', height: 400},
-                series: pieData.series,
-                labels: pieData.labels,
-                title: {text: chartOptions.title},
-                legend: {position: 'bottom'},
-                responsive: [{breakpoint: 480, options: {legend: {position: 'bottom'}}}],
+                categories: rowTitles,
+                series: dataSource.map(function (source) {
+                    return {
+                        name: plainText(verboseNames[source] || chartOptions.title),
+                        data: (response.data[source] || []).map(toNumber),
+                    };
+                }),
             };
         }
 
-        let data = is_timeseries(response, chartOptions)
-            ? get_time_series_data(response, chartOptions)
-            : is_crosstab(response, chartOptions)
-                ? get_crosstab_data(response, chartOptions)
-                : get_normal_data(response, chartOptions);
-
-        // ApexCharts uses 'bar' for both bar and column; horizontal flag distinguishes them
-        let apexType = (chartType === 'column' || chartType === 'bar') ? 'bar' : chartType;
-
-        let options = {
-            chart: {
-                type: apexType,
-                height: 400,
-                toolbar: {show: true},
-                stacked: chartOptions.stacking ? true : false,
-            },
-            series: data.series,
-            xaxis: {categories: data.categories},
-            title: {text: chartOptions.title},
-            dataLabels: {enabled: false},
-            tooltip: {shared: true, intersect: false},
-        };
-
-        if (chartType === 'column') {
-            options.plotOptions = {bar: {horizontal: false, borderRadius: 2}};
-        } else if (chartType === 'bar') {
-            options.plotOptions = {bar: {horizontal: true, borderRadius: 2}};
-        } else if (chartType === 'area') {
-            options.stroke = {curve: 'smooth', width: 2};
-            options.fill = {type: 'gradient', gradient: {shadeIntensity: 1, opacityFrom: 0.5, opacityTo: 0.1}};
-        } else if (chartType === 'line') {
-            options.stroke = {curve: 'smooth', width: 2};
+        let categories = isTimeSeries ? metadata.time_series_column_verbose_names : metadata.crosstab_column_verbose_names;
+        let columnNames = getSeriesColumnNames(response, dataSource);
+        if (chartOptions.plot_total || chartOptions.type === 'pie') {
+            let totals = $.slick_reporting.calculateTotalOnColumnArray(response.data, columnNames);
+            return {
+                categories: categories,
+                series: [{name: chartOptions.title, data: columnNames.map(function (name) {
+                    return toNumber(totals[name]);
+                })}],
+            };
         }
+        return {
+            categories: categories,
+            series: rowTitles.map(function (title, row) {
+                return {
+                    name: title,
+                    data: columnNames.map(function (name) {
+                        return toNumber((response.data[name] || [])[row]);
+                    }),
+                };
+            }),
+        };
+    }
 
+    function createChartObject(response, chartOptions) {
+        // ApexCharts options for one chart; bar is horizontal and column vertical, as in Highcharts.
+        let extracted = extractSeries(response, chartOptions);
+        let type = chartOptions.type === 'column' ? 'bar' : chartOptions.type;
+        let options = {
+            chart: {type: type, height: 400, stacked: chartOptions.stacking === true},
+            title: {text: chartOptions.title},
+            dataLabels: {enabled: type === 'pie'},
+        };
+        if (type === 'pie') {
+            options.series = extracted.series[0] ? extracted.series[0].data : [];
+            options.labels = extracted.categories;
+        } else {
+            options.series = extracted.series;
+            options.xaxis = {categories: extracted.categories};
+            options.plotOptions = {bar: {horizontal: chartOptions.type === 'bar'}};
+        }
         return options;
     }
 
     function displayChart(data, $elem, chartOptions) {
+        // Entry point: draws the chart in $elem, replacing the chart drawn there before.
         if ($elem.find('[data-inner-chart-container]').length === 0) {
-            $elem.append('<div data-inner-chart-container style="width:100%;min-height:400px;"></div>');
+            $elem.append('<div data-inner-chart-container></div>');
         }
-        let container = $elem.find('[data-inner-chart-container]')[0];
-        let cache_key = $.slick_reporting.get_xpath($elem) + ':' + data.report_slug + ':' + (chartOptions.id || '');
-
-        try {
-            let existing = _chart_cache[cache_key];
-            if (typeof existing !== 'undefined') {
-                existing.destroy();
-                delete _chart_cache[cache_key];
-            }
-        } catch (e) { console.error(e); }
-
-        let apexOptions = $.slick_reporting.apexcharts.createChartObject(data, chartOptions);
-        try {
-            let chart = new ApexCharts(container, apexOptions);
-            chart.render();
-            _chart_cache[cache_key] = chart;
-        } catch (e) { console.error(e); }
+        // The chart lives on its container: the loader prepends the chart selector after the first draw.
+        let $container = $elem.find('[data-inner-chart-container]').first();
+        let previousChart = $container.data('apexchart');
+        if (previousChart) previousChart.destroy();
+        let chart = new ApexCharts($container[0], createChartObject(data, chartOptions));
+        $container.data('apexchart', chart);
+        chart.render();
     }
 
-    if (typeof $.slick_reporting === 'undefined') { $.slick_reporting = {}; }
     $.slick_reporting.apexcharts = {
         createChartObject: createChartObject,
         displayChart: displayChart,

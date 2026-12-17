@@ -144,6 +144,9 @@ class ReportViewBase(ReportGeneratorAPI, UserPassesTestMixin, FormView):
 
     report_generator_class = ReportGenerator
 
+    date_filter = None
+    """The generator's ``date_filter`` rule when None, else "containment" or "overlap"."""
+
     base_model = None
 
     chart_settings = None
@@ -259,11 +262,9 @@ class ReportViewBase(ReportGeneratorAPI, UserPassesTestMixin, FormView):
                 report_data = self.get_report_results()
 
                 export_option = request.GET.get("_export", "")
-                if export_option:
-                    try:
-                        return getattr(self, f"export_{export_option}")(report_data)
-                    except AttributeError:
-                        pass
+                exporter = getattr(self, f"export_{export_option}", None)
+                if export_option and callable(exporter):
+                    return exporter(report_data)
 
                 if request.headers.get("x-requested-with") == "XMLHttpRequest":
                     return self.ajax_render_to_response(report_data)
@@ -419,6 +420,9 @@ class ReportViewBase(ReportGeneratorAPI, UserPassesTestMixin, FormView):
             q_filters=q_filters,
             kwargs_filters=kw_filters,
             date_field=self.date_field,
+            start_date_field_name=self.start_date_field_name,
+            end_date_field_name=self.end_date_field_name,
+            date_filter=self.date_filter,
             main_queryset=queryset,
             print_flag=for_print,
             limit_records=self.limit_records,
@@ -675,6 +679,7 @@ class SlickReportingListViewMixin(ReportViewBase):
             date_field=self.date_field,
             start_date_field_name=self.start_date_field_name,
             end_date_field_name=self.end_date_field_name,
+            date_filter=self.date_filter,
             main_queryset=queryset,
             print_flag=for_print,
             limit_records=self.limit_records,
@@ -685,30 +690,13 @@ class SlickReportingListViewMixin(ReportViewBase):
         )
 
     def get_form_class(self):
-        if self.form_class:
-            return self.form_class
-
-        elif self.filters:
+        if not self.form_class and self.filters:
             return modelform_factory(
                 model=self.get_report_model(),
                 fields=self.filters,
                 formfield_callback=default_formfield_callback,
             )
-
-        return report_form_factory(
-            self.get_report_model(),
-            crosstab_model=self.crosstab_field,
-            display_compute_remainder=self.crosstab_compute_remainder,
-            excluded_fields=self.excluded_fields,
-            fkeys_filter_func=self.fkeys_filter_func_hook,
-            initial=self.get_initial(),
-            show_time_series_selector=self.time_series_selector,
-            time_series_selector_choices=self.time_series_selector_choices,
-            time_series_selector_default=self.time_series_selector_default,
-            time_series_selector_allow_empty=self.time_series_selector_allow_empty,
-            add_start_date=self.start_date_field_name or self.date_field,
-            add_end_date=self.end_date_field_name or self.date_field,
-        )
+        return super().get_form_class()
 
     def get_report_results(self, for_print=False):
         """

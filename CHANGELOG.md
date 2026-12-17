@@ -4,7 +4,29 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### New Features
+> **Note on reports with a start and an end date field:** a report that sets ``start_date_field_name`` and
+> ``end_date_field_name`` counts a record in a period only when it starts and ends inside that period, and this stays
+> the default. ``date_filter = "overlap"`` counts the record in every period it is active.
+
+### Added
+
+- **ApexCharts is a built-in chart engine** next to Highcharts and Chart.js: set ``chart_engine = "apexcharts"``.
+  The wrapper, ``slick_reporting/slick_reporting.apexcharts.js``, draws group-by, time series and crosstab reports
+  as pie, bar, column, line and area charts, with ``plot_total`` and ``stacking``. A project ``CHARTS["apexcharts"]``
+  entry still replaces the built-in one.
+- **A ``date_filter`` option for records with a start and an end date** (#113). ``date_filter = "overlap"`` on a
+  ``ReportView`` or a ``ReportGenerator`` counts a record in every period it is active, and an empty end date means it
+  still runs. ``"containment"`` is the default, and any other value raises ``ImproperlyConfigured``.
+- **A date filter hook for other rules.** ``ReportGenerator.get_date_filters(start_date, end_date, column=None)``
+  returns the ``(q_filters, kwargs_filters)`` for the report rows and for every computation column, time series period
+  and crosstab column. A generator subclass overrides it; the docs page "Report on records with a start and an end
+  date" shows both.
+- **``group_by`` accepts a list of fields**: ``group_by = ["client", "product"]`` gives one row per combination of
+  values, with group-by, time series, crosstab and precomputed crosstab reports, and the same number of queries as
+  one field. Columns are report model paths that start at a group field (``client__name``). Custom computation
+  fields receive the combination as a tuple in ``current_pk``; ``ComputationField.get_group_key()`` builds that key.
+  A string ``group_by`` is unchanged.
+
 
 - **Run reports without a page**: `ReportViewBase.run(request, params)` binds the report form from JSON
   params (defaults computed at call time), rejects unknown params and returns the full response, or raises
@@ -84,30 +106,50 @@ All notable changes to this project will be documented in this file.
       number_format = {"decimal_places": 2}
   ```
 
-### Bug Fixes
+### Changed
 
-- A built-in time series pattern stops its last column at the report's end date: a monthly report from
-  1 to 15 July totals those days. The column covered the whole month while the rows were the groups active
-  in the window. Column names are unchanged and `period` ends on the report's last day; `custom` dates keep
-  their own bounds.
-- A dynamic `group_by` report starts its rows with the group's label column when `columns` lacks it:
-  the `group_by` value, else the related model's `name`, else `group_label` (its `str()`). The rows had no
-  label.
-- A dynamic report crosstab without `crosstab_ids` pivots on every value of `crosstab_field` in the filtered
-  data, up to 50 (code `too_many_ids` above). It returned no crosstab columns. Crosstab column labels on a
-  relation read the related object's `str()` ("Sales Client 1"), not its id ("Sales client 1").
-- `ListReportView` applies the requested date range. It used the default window whatever dates the
-  form held, and `ListViewReportGenerator` dropped rows dated exactly on the start date.
-- `SLICK_REPORTING_SETTINGS["DEFAULT_START_DATE_TIME"]` and `["DEFAULT_END_DATE_TIME"]` are computed on
-  each read. They kept the dates of the process start.
-- Time-series and crosstab column metadata was missing the ``type`` key, which would
-  silently prevent number formatting from applying to those column types.
-- The sdist and wheel now ship `slick_reporting/dashboard/static` and `slick_reporting/dashboard/templates`.
-  `dashboard.css` and `dashboard.js` were missing from built packages, which made pages referencing them
-  return HTTP 500 under `ManifestStaticFilesStorage`.
+- **Dependencies**: `pytz` is no longer installed (nothing imports it). The TOON prompt serializer's
+  `toon-format==1.1.0` is now the `toon` extra: `pip install "django-slick-reporting[toon]"`.
+- **``ReportView`` passes ``start_date_field_name`` and ``end_date_field_name`` to the generator.** The form used them,
+  but the generator filtered on ``date_field``, and a time series view that set only the two names raised
+  ``ImproperlyConfigured``. A view that sets them now filters and computes on them, and its figures change.
+- **A generator with ``start_date_field_name`` / ``end_date_field_name`` and no ``date_field`` filters its rows by
+  date.** The computed columns already did; the rows were selected from the whole table.
+- **The opening balance (``__fb__``, ``__balance__``) cuts on ``start_date_field_name``.** With a start field other than
+  ``date_field`` it raised ``ValueError: Cannot use None as a query value``. A date filter with no ``<start field>__gte``
+  lookup, such as ``date_filter = "overlap"``, now raises ``ImproperlyConfigured`` naming the lookup.
+- **Exporting to PDF docs**: the export docs replace the placeholder ``export_pdf`` with a working
+  WeasyPrint recipe, ``demo_proj/demo_app/pdf_export.py``, which the demo's Custom Export Report uses.
+  WeasyPrint is a demo requirement only.
 
 ### Fixed
 
+- **The form's default start and end dates follow the clock** (#101). They were computed once when
+  ``slick_reporting.app_settings`` was imported, and a server process started before midnight still defaulted the
+  report to the day it started and left out rows dated today. A value a project sets in
+  ``SLICK_REPORTING_DEFAULT_START_DATE`` / ``SLICK_REPORTING_DEFAULT_END_DATE`` or ``SLICK_REPORTING_SETTINGS`` stays
+  fixed.
+- **Report rows use the same date window as the computed figures.** Group-by and list reports selected rows
+  with ``start < date <= end`` and the precomputed crosstab with ``start <= date <= end``, while computation
+  fields summed ``start <= date < end``. Every filter now uses one window. A group whose only row is dated
+  exactly ``start_date`` now appears with its total (it was dropped).
+- **The end date is inclusive to the second it shows.** The form's end date defaults to the end of today
+  (23:59:59, was now); a date typed without a time becomes 23:59:59 of that day; a typed time is kept. A ``date``
+  passed as ``end_date`` covers that whole day, a ``datetime`` covers up to and including that second. A report
+  from 2020-01-01 to 2020-12-31 now includes rows dated 2020-12-31.
+- **The last time series period stops at the report end date.** A monthly series from January 1 to December 15
+  built a December 1 to January 1 period and summed rows after the end date; the periods now sum to ``__total__``.
+- **A time series ending exactly on a period boundary has no extra one-second period.** A monthly series from
+  2024-01-01 to ``datetime(2024, 4, 1)`` built a fourth period for the single second 2024-04-01 00:00:00, named
+  ``__total__TS20240401`` like March, and its 0 replaced March's figure. That second now belongs to the last real
+  period, for every generated pattern and for time series crosstab columns.
+- **Time series columns have unique names when the end date has a time on a period boundary day.** A daily series
+  ending ``datetime(2020, 1, 5, 15, 0)`` named the January 4 and the partial January 5 periods both
+  ``__total__TS20200105``, and the second replaced the first. A period that ends on the same day as the period before
+  it is now named to the second (``__total__TS20200105150001``); every other column keeps its ``%Y%m%d`` name.
+- **List reports apply ``q_filters``** (``ListViewReportGenerator`` ignored them).
+- **Generator method columns on list reports** are called as ``method(obj, row)``; they raised
+  ``TypeError`` before.
 - **Empty ``doc_type_minus_list`` / ``doc_type_plus_list`` no longer run that side unfiltered**: with
   one list set and the other empty, the empty side ran over every row (an expense total with only a
   plus list returned 0 because every row also counted as credit). An empty side now contributes 0.
@@ -119,6 +161,42 @@ All notable changes to this project will be documented in this file.
   ``get_report_generator`` evaluated the queryset with ``queryset or self.get_queryset()``; it now
   checks ``queryset is None``. With both fixes a monthly time-series view request drops from 17
   queries to 10.
+- **Debit/credit balance** (`ComputationField.resolve`): `debit_value or 0 - credit_value or 0` ignored the credit side because of operator precedence; it is now `(debit_value or 0) - (credit_value or 0)`, so `__total__` and `__balance__` subtract credit values.
+- **The wheel no longer installs a top-level ``tests`` package.** ``setup.cfg`` now excludes ``tests``
+  and ``demo_proj`` from ``packages``, and ``slick_reporting.llm.evaluator`` looks up its fixture
+  models through the app registry and no longer imports ``tests.models``.
+- **``ReportGenerator.field_registry_class`` is now used**: string columns in ``columns``,
+  ``time_series_columns`` and ``crosstab_columns`` resolve through it. Before, the attribute was
+  documented but every lookup went to the global ``field_registry``.
+- **An error inside an export method now propagates.** ``ReportView.get`` caught every ``AttributeError``
+  around the ``export_<format>`` call: a bug in a project's exporter returned the report page with
+  status 200. An ``_export`` value with no callable ``export_<value>`` still renders the page, and
+  ``?_export=actions`` no longer raises ``TypeError``.
+
+- A dynamic `group_by` report starts its rows with the group's label column when `columns` lacks it:
+  the `group_by` value, else the related model's `name`, else `group_label` (its `str()`). The rows had no
+  label.
+- A dynamic report crosstab without `crosstab_ids` pivots on every value of `crosstab_field` in the filtered
+  data, up to 50 (code `too_many_ids` above). It returned no crosstab columns. Crosstab column labels on a
+  relation read the related object's `str()` ("Sales Client 1"), not its id ("Sales client 1").
+- `ListReportView` applies the requested date range. It used the default window whatever dates the
+  form held, and `ListViewReportGenerator` dropped rows dated exactly on the start date.
+- Time-series and crosstab column metadata was missing the ``type`` key, which would
+  silently prevent number formatting from applying to those column types.
+- The sdist and wheel now ship `slick_reporting/dashboard/static` and `slick_reporting/dashboard/templates`.
+  `dashboard.css` and `dashboard.js` were missing from built packages, which made pages referencing them
+  return HTTP 500 under `ManifestStaticFilesStorage`.
+
+
+### Deprecated
+
+- **``ReportGenerator(show_empty_records=...)``** has had no effect and now emits a
+  ``DeprecationWarning``. The argument will be removed in the next release.
+
+### Removed
+
+- ``slick_reporting.helpers.get_calculation_annotation`` (unused) and the unused ``ReportGenerator``
+  attributes ``_prepared_results`` and ``existing_dependencies``.
 
 
 ## [1.5.1] - 2026-11-18

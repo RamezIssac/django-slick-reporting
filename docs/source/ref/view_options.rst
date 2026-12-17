@@ -69,6 +69,10 @@ Our ReportView can have the following group_by options:
                 # OR
                 # group_by = 'client__country' a traversing foreign key field
                 # group_by = 'client__gender' a traversing  choice field
+                # group_by = ["client", "product"] one row per client and product combination
+
+With a list, the columns are report model paths that start at a group field. Refer to
+:ref:`group_by_several_fields_topic`.
 
 
 
@@ -201,7 +205,12 @@ The callable should accept the following arguments
 date_field
 ----------
 
-The date field to be used in filtering and computing
+The date field to be used in filtering and computing.
+Both ends are inclusive: a report covers rows from ``start_date`` up to and including the second shown in ``end_date``.
+The filter form's end date defaults to the end of today (23:59:59); a date typed without a time becomes 23:59:59 of that
+day, and a typed time is kept as typed (00:00 means midnight). In code, a ``date`` as ``end_date`` covers that whole day
+and a ``datetime`` covers up to and including that second. Time series periods stop at the report end, and each row
+counts in exactly one period.
 
 start_date_field_name
 ---------------------
@@ -210,6 +219,13 @@ The name of the start date field, if not specified, it will default to what set 
 end_date_field_name
 -------------------
 The name of the end date field, if not specified, it will default to ``date_field``
+
+date_filter
+-----------
+How ``start_date_field_name`` and ``end_date_field_name`` select a record for the report and for each time series
+period. ``"containment"``, the default, counts a record in a period only when it starts and ends inside it.
+``"overlap"`` counts it in every period it is active, and an empty end date means it still runs. Left as ``None``, the
+view uses the rule of its ``report_generator_class``. See :ref:`custom_date_filter`.
 
 
 

@@ -1,13 +1,13 @@
 import datetime
 
 from django.db.models import Sum, Q
-from django.http import HttpResponse
 from django.utils.translation import gettext_lazy as _
 
 from slick_reporting.fields import ComputationField
 from slick_reporting.views import ListReportView
 from slick_reporting.views import ReportView, Chart
 from .forms import TotalSalesFilterForm
+from .pdf_export import PDFExportMixin
 from .models import SalesTransaction, Product, MonthlySalesSummary
 
 
@@ -246,6 +246,25 @@ class GroupByTraversingFieldReport(GroupByReport):
     report_description = _(
         "Groups by a related model field using Django's double-underscore traversal (group_by='product__product_category'). No date filtering is applied.")
     group_by = "product__product_category"
+
+
+class GroupBySeveralFieldsReport(ReportView):
+    """Demo of a list ``group_by``."""
+
+    report_model = SalesTransaction
+    report_title = _("Group By Several Fields")
+    report_description = _(
+        "Groups sales by client and product (group_by=['client', 'product']): one row per combination sold. "
+        "Columns are paths that start at a group field."
+    )
+    date_field = "date"
+    group_by = ["client", "product"]
+
+    columns = [
+        "client__name",
+        "product__name",
+        ComputationField.create(method=Sum, field="value", name="value__sum", verbose_name="Total sold $"),
+    ]
 
 
 class GroupByCustomQueryset(ReportView):
@@ -724,9 +743,8 @@ class HighChartExample(TimeSeriesReport):
 class ProductSalesApexChart(ReportView):
     report_title = _("Product Sales Apex Charts")
     report_description = _(
-        "ApexCharts isn't a built-in engine like Highcharts/Chart.js — this report shows how to plug in "
-        "any JS charting library as a custom chart_engine (registered in SLICK_REPORTING_SETTINGS['CHARTS']), "
-        "with a custom JS entry point (displayChartCustomEntryPoint) for fully bespoke chart initialisation.")
+        "ApexCharts is a built-in engine next to Highcharts and Chart.js: set chart_engine='apexcharts'. "
+        "The last chart uses a custom JS entry point (displayChartCustomEntryPoint) for bespoke chart code.")
     report_model = SalesTransaction
     date_field = "date"
     group_by = "product"
@@ -758,6 +776,12 @@ class ProductSalesApexChart(ReportView):
             title_source=["name"],
         ),
         Chart(
+            "Total sold $",
+            type="column",
+            data_source=["value__sum"],
+            title_source=["name"],
+        ),
+        Chart(
             "A custom Entry Point $",
             type="bar",
             data_source=["value__sum"],
@@ -767,17 +791,13 @@ class ProductSalesApexChart(ReportView):
     ]
 
 
-class CustomExportReport(GroupByReport):
+class CustomExportReport(PDFExportMixin, GroupByReport):
+    """Group-by report with a PDF export action and a relabelled CSV export button."""
+
     report_title = _("Custom Export Report")
-    report_description = _("Demonstrates adding custom action (here export_pdf) action alongside the built-ins"
+    report_description = _("Adds a PDF export (WeasyPrint renders the print page) alongside the built-ins. "
                            "Also shows how to customize buttons label and css class")
     export_actions = ["export_pdf"]
-
-    def export_pdf(self, report_data):
-        return HttpResponse(f"Dummy PDF Exported \n {report_data}")
-
-    export_pdf.title = _("Export PDF") # The label for the export action button
-    export_pdf.css_class = "btn btn-secondary" # the button classes
 
     def export_csv(self, report_data):
         return super().export_csv(report_data)

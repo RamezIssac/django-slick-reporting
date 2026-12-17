@@ -1,5 +1,6 @@
 import datetime
 import logging
+import warnings
 from dataclasses import dataclass
 from decimal import Decimal
 from inspect import isclass
@@ -36,7 +37,7 @@ class Chart:
     data_source: list
     title_source: list
     plot_total: bool = False
-    stacking: bool = False  # only for highcharts
+    stacking: bool = False
     engine: str = ""
     entryPoint: str = ""
     COLUMN = "column"
@@ -80,10 +81,16 @@ class ReportGeneratorAPI:
     end_date_field_name = None
     """If set, the report will use this field to filter the end date, default to date_field"""
 
+    date_filter = "containment"
+    """How the start and end date fields select a record: "containment" counts it in a period only when it starts and
+    ends inside it, "overlap" counts it in every period it is active (an empty end date means it still runs)."""
+
     print_flag = None
 
     group_by = None
-    """The field to use for grouping, if not set then the report is expected to be a sub version of the report model"""
+    """The field to group by, or a list of fields to group on each combination of their values.
+    With a list, database columns are report model paths that start at a group field (`client__name`).
+    If not set, the report is expected to be a sub version of the report model."""
 
     group_by_custom_querysets = None
     """A List of querysets representing different group by options"""
@@ -175,8 +182,8 @@ class ReportGenerator(ReportGeneratorAPI):
     """
 
     field_registry_class = field_registry
-    """You can have a custom computation field locator! It only needs a `get_field_by_name(string)` 
-    and returns a ReportField`"""
+    """The registry used to resolve string column names to computation fields.
+    It only needs a `get_field_by_name(name)` method returning a ComputationField class."""
 
     def __init__(
         self,
@@ -212,6 +219,7 @@ class ReportGenerator(ReportGeneratorAPI):
         end_date_field_name=None,
         table_name=None,
         total_columns=None,
+        date_filter=None,
     ):
         """
 
@@ -231,7 +239,7 @@ class ReportGenerator(ReportGeneratorAPI):
         :param crosstab_ids:
         :param crosstab_compute_remainder:
         :param swap_sign:
-        :param show_empty_records:
+        :param show_empty_records: Deprecated, has no effect.
         :param base_model:
         :param print_flag:
         :param doc_type_plus_list:
@@ -279,6 +287,7 @@ class ReportGenerator(ReportGeneratorAPI):
 
         self.start_date_field_name = self.start_date_field_name or start_date_field_name or self.date_field
         self.end_date_field_name = self.end_date_field_name or end_date_field_name or self.date_field
+        self.date_filter = self._resolve_date_filter(date_filter)
 
         self.q_filters = q_filters or []
         self.kwargs_filters = kwargs_filters or {}
@@ -328,7 +337,6 @@ class ReportGenerator(ReportGeneratorAPI):
                 f"be set for {container_class or self}"
             )
 
-        self._prepared_results = {}
         self.report_fields_classes = {}
 
         self._report_fields_dependencies = {
@@ -336,13 +344,48 @@ class ReportGenerator(ReportGeneratorAPI):
             "crosstab": {},
             "normal": {},
         }
-        self.existing_dependencies = {"series": [], "matrix": [], "normal": []}
 
         self.print_flag = print_flag or self.print_flag
 
         # todo validate columns is not empty (if no time series / cross tab)
 
-        if self.group_by:
+        self._set_group_by_field()
+
+        # doc_types = form.get_doc_type_plus_minus_lists()
+        doc_types = [], []
+        self.doc_type_plus_list = list(doc_type_plus_list) if doc_type_plus_list else doc_types[0]
+        self.doc_type_minus_list = list(doc_type_minus_list) if doc_type_minus_list else doc_types[1]
+
+        self.swap_sign = self.swap_sign or swap_sign
+        self.limit_records = self.limit_records or limit_records
+
+        if show_empty_records is not None:
+            warnings.warn(
+                "`show_empty_records` has no effect and will be removed in the next release.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+
+        self.total_columns = list(total_columns or self.total_columns or [])
+
+        # Preparing actions
+        self._parse()
+        self._check_total_columns()
+
+        self.main_queryset = self.prepare_queryset(main_queryset)
+        self._prepare_report_dependencies()
+
+    def _set_group_by_field(self):
+        """Set `group_by_field` and `group_by_field_attname` for one group field.
+        A list of fields is stored as a tuple and leaves `group_by_field_attname` None."""
+        self.group_by_field_attname = None  # pragma: no mutate, nothing reads it for a list or an unset group_by
+        if isinstance(self.group_by, (list, tuple)):
+            if self.group_by_custom_querysets:
+                raise ImproperlyConfigured(
+                    "group_by with several fields can not be used with group_by_custom_querysets"
+                )
+            self.group_by = tuple(self.group_by)
+        elif self.group_by:
             try:
                 self.group_by_field = get_field_from_query_text(self.group_by, self.report_model)
 
@@ -355,29 +398,6 @@ class ReportGenerator(ReportGeneratorAPI):
             else:
                 self.group_by_field_attname = self.group_by
 
-        else:
-            self.group_by_field_attname = None
-
-        # doc_types = form.get_doc_type_plus_minus_lists()
-        doc_types = [], []
-        self.doc_type_plus_list = list(doc_type_plus_list) if doc_type_plus_list else doc_types[0]
-        self.doc_type_minus_list = list(doc_type_minus_list) if doc_type_minus_list else doc_types[1]
-
-        self.swap_sign = self.swap_sign or swap_sign
-        self.limit_records = self.limit_records or limit_records
-
-        # todo delete this
-        self.show_empty_records = False  # show_empty_records if show_empty_records else self.show_empty_records
-
-        self.total_columns = list(total_columns or self.total_columns or [])
-
-        # Preparing actions
-        self._parse()
-        self._check_total_columns()
-
-        self.main_queryset = self.prepare_queryset(main_queryset)
-        self._prepare_report_dependencies()
-
     def _get_fk_group_by_queryset(self, filtered_qs):
         """Return the related-model queryset for a ForeignKey group_by field."""
         ids = filtered_qs.values_list(self.group_by_field_attname).distinct()
@@ -389,6 +409,11 @@ class ReportGenerator(ReportGeneratorAPI):
             **{f"{self.group_by_field.target_field.name}__in": ids}
         ).values(*final_fields)
 
+    def _get_multi_group_by_queryset(self, filtered_qs):
+        """Return one row per combination of the group_by fields in the filtered data, with the database columns."""
+        fields = dict.fromkeys([*self.group_by, *self.get_database_columns()])
+        return filtered_qs.values(*fields).distinct().order_by(*self.group_by)
+
     def prepare_queryset(self, queryset):
         if self.crosstab_precomputed:
             self._build_precomputed_crosstab_data(queryset)
@@ -397,6 +422,8 @@ class ReportGenerator(ReportGeneratorAPI):
             if not self.group_by:
                 return [{}]
             filtered_qs = self._apply_queryset_options(queryset)
+            if isinstance(self.group_by, tuple):
+                return self._get_multi_group_by_queryset(filtered_qs)
             if type(self.group_by_field) is ForeignKey:
                 return self._get_fk_group_by_queryset(filtered_qs)
             return filtered_qs.values(self.group_by_field_attname).distinct()
@@ -405,6 +432,8 @@ class ReportGenerator(ReportGeneratorAPI):
             return [{"__index__": i} for i, v in enumerate(self.group_by_custom_querysets)]
         elif self.group_by:
             main_queryset = self._apply_queryset_options(queryset)
+            if isinstance(self.group_by, tuple):
+                return self._get_multi_group_by_queryset(main_queryset)
             if type(self.group_by_field) is ForeignKey:
                 return self._get_fk_group_by_queryset(main_queryset)
             else:
@@ -422,52 +451,59 @@ class ReportGenerator(ReportGeneratorAPI):
         main_queryset = main_queryset.order_by()
         return main_queryset
 
+    @staticmethod
+    def _exclusive_end(end_date):
+        """First instant after an inclusive end date: the next day for a ``date``, the next second for a datetime."""
+        if isinstance(end_date, datetime.datetime):
+            return end_date.replace(microsecond=0) + datetime.timedelta(seconds=1)
+        return end_date + datetime.timedelta(days=1)
+
+    def _resolve_date_filter(self, date_filter):
+        """Return the ``date_filter`` rule, an argument overriding the class attribute; raise for an unusable one."""
+        rule = self.date_filter if date_filter is None else date_filter
+        if rule not in ("containment", "overlap"):
+            raise ImproperlyConfigured(f'date_filter must be "containment" or "overlap", got {rule!r}')
+        if rule == "overlap" and not (self.start_date_field_name and self.end_date_field_name):
+            raise ImproperlyConfigured("date_filter 'overlap' needs start_date_field_name and end_date_field_name")
+        return rule
+
+    def get_date_filters(self, start_date, end_date, column=None):
+        """Return ``(q_filters, kwargs_filters)`` selecting the records ``date_filter`` counts from ``start_date`` up
+        to the exclusive ``end_date``. ``column`` is the computation column being prepared, or None for the report
+        rows. Override it for a rule of your own."""
+        start, end = self.start_date_field_name, self.end_date_field_name
+        if self.date_filter == "overlap":
+            active_at_start = Q(**{f"{end}__gte": start_date}) | Q(**{f"{end}__isnull": True})
+            return [Q(**{f"{start}__lt": end_date}), active_at_start], {}
+        filters = {}
+        if start:
+            filters[f"{start}__gte"] = start_date
+        if end:
+            filters[f"{end}__lt"] = end_date
+        return [], filters
+
+    def _filter_queryset(self, query):
+        """Apply the report date window, ``kwargs_filters`` and ``q_filters`` to the queryset."""
+        date_q, filters = self.get_date_filters(self.start_date, self._exclusive_end(self.end_date))
+        filters.update(self.kwargs_filters)
+        query = query.filter(*date_q, **filters)
+        if self.q_filters:
+            query = query.filter(*self.q_filters)
+        return query
+
     def _apply_queryset_options(self, query, fields=None):
-        """
-        Apply the filters to the main queryset which will computed results be mapped to
-        :param query:
-        :param fields:
-        :return:
-        """
-        filters = {}
-        if self.date_field:
-            filters = {
-                f"{self.start_date_field_name}__gte": self.start_date,
-                f"{self.end_date_field_name}__lte": self.end_date,
-            }
-        filters.update(self.kwargs_filters)
-
-        if filters:
-            query = query.filter(**filters)
-        if self.q_filters:
-            query = query.filter(*self.q_filters)
-        if fields:
-            return query.values(*fields)
-        return query.values()
-
-    def _apply_precomputed_queryset_options(self, query):
-        """Apply filters for precomputed crosstab data fetch, using __gte/__lte boundaries."""
-        filters = {}
-        if self.date_field:
-            filters = {
-                f"{self.start_date_field_name}__gte": self.start_date,
-                f"{self.end_date_field_name}__lte": self.end_date,
-            }
-        filters.update(self.kwargs_filters)
-        if filters:
-            query = query.filter(**filters)
-        if self.q_filters:
-            query = query.filter(*self.q_filters)
-        return query.values()
+        """Filter the main queryset the computed results are mapped to, as ``values()`` dicts."""
+        return self._filter_queryset(query).values(*(fields or []))
 
     def _build_precomputed_crosstab_data(self, queryset):
         """Pre-fetch all rows and build the precomputed crosstab lookup dict."""
-        filtered_qs = self._apply_precomputed_queryset_options(queryset)
-        rows = filtered_qs.values(self.group_by_field_attname, self.crosstab_field, *self.crosstab_columns)
+        filtered_qs = self._apply_queryset_options(queryset)
+        group_fields = self.group_by if isinstance(self.group_by, tuple) else [self.group_by]
+        rows = filtered_qs.values(*group_fields, self.crosstab_field, *self.crosstab_columns)
 
         crosstab_values_set = set()
         for row in rows:
-            group_key = str(row[self.group_by_field_attname])
+            group_key = ComputationField.get_group_key(row, self.group_by)
             crosstab_val = str(row[self.crosstab_field])
             crosstab_values_set.add(row[self.crosstab_field])
 
@@ -485,7 +521,8 @@ class ReportGenerator(ReportGeneratorAPI):
         :return:
         """
         if queryset_filters:
-            return queryset_filters[0], queryset_filters[1]
+            q_filters, kw_filters = queryset_filters
+            return [q_filters] if isinstance(q_filters, Q) else list(q_filters or []), kw_filters
 
         if "__" in col_data["crosstab_field"]:
             column_name = col_data["crosstab_field"]
@@ -546,24 +583,24 @@ class ReportGenerator(ReportGeneratorAPI):
                     self.doc_type_minus_list,
                     group_by=self.group_by,
                     report_model=self.report_model,
-                    date_field=self.date_field,
+                    date_field=self.start_date_field_name,
                     queryset=self.queryset,
                     group_by_custom_querysets=self.group_by_custom_querysets,
                 )
 
-                q_filters = None
-                date_filter = {}
-                if self.start_date_field_name:
-                    date_filter[f"{self.start_date_field_name}__gte"] = col_data.get("start_date", self.start_date)
-                if self.end_date_field_name:
-                    date_filter[f"{self.end_date_field_name}__lt"] = col_data.get("end_date", self.end_date)
-
-                date_filter.update(self.kwargs_filters)
+                q_filters, kwargs_filters = self.get_date_filters(
+                    col_data.get("start_date", self.start_date),
+                    col_data.get("end_date", self._exclusive_end(self.end_date)),
+                    column=col_data,
+                )
+                q_filters = list(q_filters)
+                kwargs_filters.update(self.kwargs_filters)
                 if window == "crosstab" or col_data.get("computation_flag", "") == "crosstab":
-                    q_filters, kw_filters = col_data["queryset_filters"]
-                    date_filter.update(kw_filters)
+                    crosstab_q, kw_filters = col_data["queryset_filters"]
+                    q_filters += crosstab_q
+                    kwargs_filters.update(kw_filters)
 
-                report_class.init_preparation(q_filters, date_filter)
+                report_class.init_preparation(q_filters, kwargs_filters)
                 self.report_fields_classes[name] = report_class
 
     # @staticmethod
@@ -575,6 +612,20 @@ class ReportGenerator(ReportGeneratorAPI):
                 return field.attname
         return ""
 
+    def _get_group_by_value(self, obj):
+        """Return the key the computed values of the row `obj` are looked up under, None when not grouped."""
+        if self.group_by_custom_querysets:
+            return str(obj["__index__"])
+        if isinstance(self.group_by, tuple):
+            return ComputationField.get_group_key(obj, self.group_by)
+        if not self.group_by:
+            return None
+        if self.group_by_field.related_model and "__" not in self.group_by:
+            primary_key_name = self.get_primary_key_name(self.group_by_field.related_model)
+        else:
+            primary_key_name = self.group_by_field_attname
+        return str(obj.get(primary_key_name, obj.get("id")))
+
     def _get_record_data(self, obj, columns):
         """
         the function is run for every obj in the main_queryset
@@ -584,18 +635,7 @@ class ReportGenerator(ReportGeneratorAPI):
         """
 
         data = {}
-        group_by_val = None
-        if self.group_by_custom_querysets:
-            group_by_val = str(obj["__index__"])
-
-        elif self.group_by:
-            if self.group_by_field.related_model and "__" not in self.group_by:
-                primary_key_name = self.get_primary_key_name(self.group_by_field.related_model)
-            else:
-                primary_key_name = self.group_by_field_attname
-
-            column_data = obj.get(primary_key_name, obj.get("id"))
-            group_by_val = str(column_data)
+        group_by_val = self._get_group_by_value(obj)
 
         for window, window_cols in columns:
             for col_data in window_cols:
@@ -607,12 +647,13 @@ class ReportGenerator(ReportGeneratorAPI):
                     group_data = self._precomputed_crosstab_data.get(group_by_val, {})
                     data[name] = group_data.get(crosstab_val, {}).get(crosstab_col, 0)
 
-                elif col_data.get("source", "") in ("attribute_field", "container_class_attribute_field"):
+                elif col_data.get("source", "") == "attribute_field":
                     data[name] = col_data["ref"](obj, data)
 
-                elif (
-                    col_data.get("source", "") == "magic_field" and (self.group_by or self.group_by_custom_querysets)
-                ) or (not (self.group_by or self.group_by_custom_querysets)):
+                elif col_data.get("source", "") == "container_class_attribute_field":
+                    data[name] = self._call_container_method(col_data["ref"], obj, data)
+
+                elif self._is_computed_column(col_data):
                     source = self._report_fields_dependencies[window].get(name, False)
 
                     if source:
@@ -632,6 +673,16 @@ class ReportGenerator(ReportGeneratorAPI):
                 else:
                     data[name] = obj.get(name, "")
         return data
+
+    def _is_computed_column(self, col_data):
+        """Grouped reports compute their computation fields; an ungrouped report computes every column."""
+        if self.group_by or self.group_by_custom_querysets:
+            return col_data.get("source", "") == "magic_field"
+        return True
+
+    def _call_container_method(self, method, obj, row):
+        """Call a column method defined on the container class (typically the view)."""
+        return method(obj, row)
 
     def get_report_data(self, max_rows=None):
         main_queryset = self.main_queryset[: self.limit_records] if self.limit_records else self.main_queryset
@@ -657,8 +708,9 @@ class ReportGenerator(ReportGeneratorAPI):
         """
         return row_obj
 
-    @staticmethod
+    @classmethod
     def check_columns(
+        cls,
         caller,
         columns,
         group_by,
@@ -675,117 +727,146 @@ class ReportGenerator(ReportGeneratorAPI):
         :param group_by_custom_querysets a list of group by custom queries Or None.
         :return: List of dict, each dict contains relevant data to the respective field in `columns`
         """
-
-        group_by_model = None
         if group_by_custom_querysets and "__index__" not in columns:
             columns.insert(0, "__index__")
-
-        if group_by:
-            try:
-                group_by_field = next(x for x in report_model._meta.get_fields() if x.name == group_by.split("__")[0])
-            except StopIteration:
-                raise ImproperlyConfigured(
-                    f"ReportView {caller}: Could not find the group_by field: `{group_by}` in "
-                    f"report_model: `{report_model}`"
-                )
-            if group_by_field.is_relation:
-                group_by_model = group_by_field.related_model
-            else:
-                group_by_model = report_model
+        group_by_model = cls._get_group_by_model(caller, group_by, report_model)
 
         parsed_columns = []
         for col in columns:
-            options = {}
-            if type(col) is tuple:
-                col, options = col
-
+            col, options = col if type(col) is tuple else (col, {})
             if col in ["__time_series__", "__crosstab__"]:
-                #     These are placeholder not real computation field
+                # These are placeholders, not real computation fields
                 continue
 
-            magic_field_class = None
-            attribute_field = None
-            is_container_class_attribute = False
-
-            if isinstance(col, str):
-                attribute_field = getattr(caller, col, None)
-                if attribute_field is None:
-                    is_container_class_attribute = True
-                    attribute_field = getattr(container_class, col, None)
-
-            elif issubclass(col, ComputationField):
-                magic_field_class = col
-
-            try:
-                magic_field_class = magic_field_class or field_registry.get_field_by_name(col)
-            except KeyError:
-                magic_field_class = None
-
-            if attribute_field:
+            col_data = cls._parse_attribute_column(caller, col, container_class)
+            col_data = col_data or cls._parse_computation_column(col)
+            if not col_data and group_by_custom_querysets and col == "__index__":
                 col_data = {
                     "name": col,
-                    "verbose_name": getattr(attribute_field, "verbose_name", col),
-                    "source": "container_class_attribute_field" if is_container_class_attribute else "attribute_field",
-                    "ref": attribute_field,
+                    "verbose_name": caller.group_by_custom_querysets_column_verbose_name,
+                    "source": "database",
+                    "ref": "",
                     "type": "text",
                 }
-            elif magic_field_class:
-                # a magic field
-                col_data = {
-                    "name": magic_field_class.name,
-                    "verbose_name": magic_field_class.verbose_name,
-                    "source": "magic_field",
-                    "ref": magic_field_class,
-                    "type": magic_field_class.type,
-                    "is_summable": magic_field_class.is_summable,
-                }
-            else:
-                # A database field
-                if group_by_custom_querysets and col == "__index__":
-                    # group by custom queryset special case: which is the index
-                    col_data = {
-                        "name": col,
-                        "verbose_name": caller.group_by_custom_querysets_column_verbose_name,
-                        "source": "database",
-                        "ref": "",
-                        "type": "text",
-                    }
-                    col_data.update(options)
-                    parsed_columns.append(col_data)
-                    continue
-
-                model_to_use = group_by_model if group_by and "__" not in group_by else report_model
-                group_by_str = str(group_by)
-                if "__" in group_by_str:
-                    related_model = get_field_from_query_text(group_by, model_to_use).related_model
-                    model_to_use = related_model if related_model else model_to_use
-
-                try:
-                    if "__" in col:
-                        # A traversing link order__client__email
-                        field = get_field_from_query_text(col, model_to_use)
-                    else:
-                        field = model_to_use._meta.get_field(col)
-                except FieldDoesNotExist:
-                    field = getattr(container_class, col, False)
-
-                    if not field:
-                        raise FieldDoesNotExist(
-                            f'Field "{col}" not found either as an attribute to the generator class {caller}, '
-                            f'{f"Container class {container_class}," if container_class else ""}'
-                            f'or a computation field, or a database column for the model "{model_to_use}"'
-                        )
-
-                col_data = {
-                    "name": col,
-                    "verbose_name": getattr(field, "verbose_name", col),
-                    "source": "database",
-                    "ref": field,
-                    "type": "choice" if field.choices else field.get_internal_type(),
-                }
-            col_data.update(options)
-            parsed_columns.append(col_data)
+            col_data = col_data or cls._parse_database_column(
+                caller, col, group_by, group_by_model, report_model, container_class
+            )
+            parsed_columns.append({**col_data, **options})
         return parsed_columns
+
+    @staticmethod
+    def _get_group_by_model(caller, group_by, report_model):
+        if not group_by:
+            return None
+        if isinstance(group_by, (list, tuple)):
+            for name in group_by:
+                try:
+                    get_field_from_query_text(name, report_model)
+                except (FieldDoesNotExist, AttributeError):
+                    raise ImproperlyConfigured(
+                        f"ReportView {caller}: Could not find the group_by field: `{name}` in "
+                        f"report_model: `{report_model}`"
+                    )
+            return report_model
+        group_by_name = group_by.split("__")[0]
+        group_by_field = next((x for x in report_model._meta.get_fields() if x.name == group_by_name), None)
+        if group_by_field is None:
+            raise ImproperlyConfigured(
+                f"ReportView {caller}: Could not find the group_by field: `{group_by}` in "
+                f"report_model: `{report_model}`"
+            )
+        return group_by_field.related_model if group_by_field.is_relation else report_model
+
+    @staticmethod
+    def _parse_attribute_column(caller, col, container_class):
+        """A method or attribute named `col` on the caller, or else on the container class."""
+        if not isinstance(col, str):
+            return None
+        source = "attribute_field"
+        attribute_field = getattr(caller, col, None)
+        if attribute_field is None:
+            source = "container_class_attribute_field"
+            attribute_field = getattr(container_class, col, None)
+        if not attribute_field:
+            return None
+        return {
+            "name": col,
+            "verbose_name": getattr(attribute_field, "verbose_name", col),
+            "source": source,
+            "ref": attribute_field,
+            "type": "text",
+        }
+
+    @classmethod
+    def _parse_computation_column(cls, col):
+        """A ComputationField subclass, or the name of one in the field registry."""
+        if not isinstance(col, str) and issubclass(col, ComputationField):
+            field_class = col
+        else:
+            try:
+                field_class = cls.field_registry_class.get_field_by_name(col)
+            except KeyError:
+                return None
+        return {
+            "name": field_class.name,
+            "verbose_name": field_class.verbose_name,
+            "source": "magic_field",
+            "ref": field_class,
+            "type": field_class.type,
+            "is_summable": field_class.is_summable,
+        }
+
+    @staticmethod
+    def _parse_database_column(caller, col, group_by, group_by_model, report_model, container_class):
+        """A field on the group-by model (report model when not grouped), `__` traversal allowed."""
+        if group_by and "__" in group_by:
+            model_to_use = get_field_from_query_text(group_by, report_model).related_model or report_model
+        else:
+            model_to_use = group_by_model if group_by else report_model
+
+        try:
+            if "__" in col:
+                field = get_field_from_query_text(col, model_to_use)
+            else:
+                field = model_to_use._meta.get_field(col)
+        except FieldDoesNotExist:
+            field = getattr(container_class, col, False)
+            if not field:
+                raise FieldDoesNotExist(
+                    f'Field "{col}" not found either as an attribute to the generator class {caller}, '
+                    f'{f"Container class {container_class}," if container_class else ""}'
+                    f'or a computation field, or a database column for the model "{model_to_use}"'
+                )
+        ReportGenerator._check_column_follows_group(caller, col, group_by, report_model)
+
+        return {
+            "name": col,
+            "verbose_name": getattr(field, "verbose_name", col),
+            "source": "database",
+            "ref": field,
+            "type": "choice" if field.choices else field.get_internal_type(),
+        }
+
+    @staticmethod  # pragma: no mutate, called through the class only
+    def _check_column_follows_group(caller, col, group_by, report_model):
+        """With a list group_by, raise unless `col` is a group field or reaches one value per group through it.
+        A many-valued path would split a group into rows that each repeat the group's totals."""
+        if not isinstance(group_by, (list, tuple)):
+            return
+        group_field = next((g for g in group_by if col == g or col.startswith(f"{g}__")), None)
+        if group_field is None:
+            raise ImproperlyConfigured(
+                f"ReportView {caller}: column `{col}` must be one of the group_by fields {list(group_by)} "
+                f"or a path that starts at one of them"
+            )
+        model = get_field_from_query_text(group_field, report_model).related_model
+        for name in col[len(group_field) :].split("__")[1:]:
+            field = model._meta.get_field(name)
+            if field.one_to_many or field.many_to_many:
+                raise ImproperlyConfigured(
+                    f"ReportView {caller}: column `{col}` crosses the many-valued relation `{name}`"
+                )
+            model = field.related_model
 
     def _parse(self):
         self.parsed_columns = self.check_columns(
@@ -801,7 +882,7 @@ class ReportGenerator(ReportGeneratorAPI):
         self._time_series_parsed_columns = self.get_time_series_parsed_columns()
 
     def _check_total_columns(self):
-        parsed = self._parsed_columns + self._time_series_parsed_columns + self._crosstab_parsed_columns
+        parsed = self._parsed_columns + self._time_series_parsed_columns + (self._crosstab_parsed_columns or [])
         unknown = set(self.total_columns) - {col["name"] for col in parsed}
         if unknown:
             raise ImproperlyConfigured(f"total_columns {sorted(unknown)} are not columns of {self}")
@@ -844,23 +925,22 @@ class ReportGenerator(ReportGeneratorAPI):
         cols = self.time_series_columns or []
         series = self._get_time_series_dates(self.time_series_pattern)
 
+        previous_day = None  # pragma: no mutate
         for index, dt in enumerate(series):
+            day = dt[1].strftime("%Y%m%d")
+            # A period ending on the same day as the one before it is named down to the second.
+            suffix = "TS" + (dt[1].strftime("%Y%m%d%H%M%S") if day == previous_day else day)
+            previous_day = day
             for col in cols:
-                magic_field_class = None
-
-                if isinstance(col, str):
-                    magic_field_class = field_registry.get_field_by_name(col)
-                elif issubclass(col, ComputationField):
-                    magic_field_class = col
-
+                magic_field_class = self.field_registry_class.get_field_by_name(col) if isinstance(col, str) else col
                 _values.append(
                     {
-                        "name": magic_field_class.name + "TS" + dt[1].strftime("%Y%m%d"),
+                        "name": magic_field_class.name + suffix,
                         "original_name": magic_field_class.name,
                         "verbose_name": self.get_time_series_field_verbose_name(magic_field_class, dt, index, series),
                         "ref": magic_field_class,
                         "start_date": dt[0],
-                        "end_date": self._period_end(dt[1]),
+                        "end_date": dt[1],
                         "source": "magic_field" if magic_field_class else "",
                         "is_summable": magic_field_class.is_summable,
                         "type": magic_field_class.type,
@@ -868,19 +948,14 @@ class ReportGenerator(ReportGeneratorAPI):
                 )
 
             # append the crosstab fields, if they exist, on the time_series
-            for parsed_col in self._crosstab_parsed_columns:
+            for parsed_col in self._crosstab_parsed_columns or []:
                 parsed_col = parsed_col.copy()
-                parsed_col["name"] = parsed_col["name"] + "TS" + dt[1].strftime("%Y%m%d")
+                parsed_col["name"] = parsed_col["name"] + suffix
                 parsed_col["start_date"] = dt[0]
-                parsed_col["end_date"] = self._period_end(dt[1])
+                parsed_col["end_date"] = dt[1]
                 _values.append(parsed_col)
 
         return _values
-
-    def _period_end(self, end):
-        """Where a time series column stops: a built-in pattern's period at the report's end date at the latest,
-        custom dates at their own end. The column name keeps the whole period's end."""
-        return end if self.time_series_pattern == "custom" else min(end, self.end_date)
 
     def get_time_series_field_verbose_name(self, computation_class, date_period, index, series, pattern=None):
         """
@@ -903,27 +978,27 @@ class ReportGenerator(ReportGeneratorAPI):
         return self.time_series_custom_dates or []
 
     def _get_time_series_dates(self, series=None, start_date=None, end_date=None):
+        """Return the ``(start, exclusive end)`` periods of the ``series`` pattern over the report window."""
         series = series or self.time_series_pattern
+        if not series:
+            return []
+        if series == "custom":
+            return self.get_custom_time_series_dates()
+        time_delta = TIME_SERIES_DELTAS.get(series)
+        if time_delta is None:
+            raise NotImplementedError(f'"{series}" is not implemented for time_series_pattern')
+
         start_date = start_date or self.start_date
-        end_date = end_date or self.end_date
+        end_date = self._exclusive_end(end_date or self.end_date)
+        # A datetime end's own second joins the period reaching it, no one-second period follows.
+        last_boundary = (
+            end_date - datetime.timedelta(seconds=1) if isinstance(end_date, datetime.datetime) else end_date
+        )
         _values = []
-
-        if series:
-            if series == "custom":
-                return self.get_custom_time_series_dates()
-            try:
-                time_delta = TIME_SERIES_DELTAS[series]
-            except KeyError:
-                raise NotImplementedError(f'"{series}" is not implemented for time_series_pattern')
-
-            done = False
-
-            while not done:
-                to_date = start_date + time_delta
-                _values.append((start_date, to_date))
-                start_date = to_date
-                if to_date >= end_date:
-                    done = True
+        while start_date + time_delta < last_boundary:
+            _values.append((start_date, start_date + time_delta))
+            start_date += time_delta
+        _values.append((start_date, end_date))
         return _values
 
     def get_crosstab_parsed_columns(self):
@@ -952,7 +1027,7 @@ class ReportGenerator(ReportGeneratorAPI):
             for col in report_columns:
                 magic_field_class = None
                 if isinstance(col, str):
-                    magic_field_class = field_registry.get_field_by_name(col)
+                    magic_field_class = self.field_registry_class.get_field_by_name(col)
                 elif issubclass(col, ComputationField):
                     magic_field_class = col
 
@@ -1018,9 +1093,10 @@ class ReportGenerator(ReportGeneratorAPI):
 
     @staticmethod
     def _last_day_of_period(end):
-        """The last day a time series period covers: its ``end_date`` bound is exclusive."""
+        """The last day a time series period covers: its ``end_date`` bound is exclusive. A period whose last
+        second is a midnight, the boundary second of an inclusive end, ends the day before."""
         if isinstance(end, datetime.datetime):
-            return (end - datetime.timedelta(microseconds=1)).date()
+            return (end - datetime.timedelta(seconds=1, microseconds=1)).date()
         return end - datetime.timedelta(days=1)
 
     def get_date_window(self):
@@ -1206,7 +1282,12 @@ class ReportGenerator(ReportGeneratorAPI):
 
 class ListViewReportGenerator(ReportGenerator):
     def prepare_queryset(self, queryset):
-        return self._apply_queryset_options(queryset, self.get_database_columns())
+        if isinstance(self.group_by, tuple):
+            raise ImproperlyConfigured("ListViewReportGenerator does not support group_by with several fields")
+        fields = self.get_database_columns()
+        queryset = self._filter_queryset(queryset)
+        # a list of method columns only gets model instances
+        return queryset.values(*fields) if fields else queryset
 
     def get_database_totals(self):
         """Return ``{"row_count": n, "totals": {name: value}}`` counted and summed in the database over all rows,
@@ -1233,76 +1314,15 @@ class ListViewReportGenerator(ReportGenerator):
             totals[col["name"]] = total
         return {"row_count": queryset.count(), "totals": totals}
 
-    def _apply_queryset_options(self, query, fields=None):
-        """
-        Apply the filters to the main queryset which will computed results be mapped to
-        :param query:
-        :param fields:
-        :return:
-        """
-        filters = {}
-        if self.date_field:
-            filters = {
-                f"{self.start_date_field_name}__gte": self.start_date,
-                f"{self.end_date_field_name}__lte": self.end_date,
-            }
-        filters.update(self.kwargs_filters)
-
-        if filters:
-            query = query.filter(**filters)
-        if fields:
-            return query.values(*fields)
-        return query
-
-    def _get_record_data(self, obj, columns):
-        """
-        the function is run for every obj in the main_queryset
-        :param obj: current row
-        :param: columns： The columns we iterate on
-        :return: a dict object containing all needed data
-        """
-
-        data = {}
-        group_by_val = None
+    def _is_computed_column(self, col_data):
+        """A list row is a record: without a group by, columns are computed only in a time series report."""
         if self.group_by:
-            if self.group_by_field.related_model and "__" not in self.group_by:
-                primary_key_name = self.get_primary_key_name(self.group_by_field.related_model)
-            else:
-                primary_key_name = self.group_by_field_attname
+            return col_data.get("source", "") == "magic_field"
+        return bool(self.time_series_pattern)
 
-            column_data = obj.get(primary_key_name, obj.get("id"))
-            group_by_val = str(column_data)
-
-        for window, window_cols in columns:
-            for col_data in window_cols:
-                name = col_data["name"]
-
-                if col_data.get("source", "") == "attribute_field":
-                    data[name] = col_data["ref"](self, obj, data)
-                    # changed line
-                elif col_data.get("source", "") == "container_class_attribute_field":
-                    data[name] = col_data["ref"](obj)
-
-                elif (col_data.get("source", "") == "magic_field" and self.group_by) or (
-                    self.time_series_pattern and not self.group_by
-                ):
-                    source = self._report_fields_dependencies[window].get(name, False)
-                    if source:
-                        computation_class = self.report_fields_classes[source]
-                        value = computation_class.get_dependency_value(group_by_val, col_data["ref"].name)
-                    else:
-                        try:
-                            computation_class = self.report_fields_classes[name]
-                        except KeyError:
-                            continue
-                        value = computation_class.do_resolve(group_by_val, data)
-                    if self.swap_sign:
-                        value = -value
-                    data[name] = value
-
-                else:
-                    data[name] = obj[name]
-        return data
+    def _call_container_method(self, method, obj, row):
+        """List report views define column methods as ``method(self, obj)``."""
+        return method(obj)
 
     def _remove_order(self, main_queryset):
         return main_queryset

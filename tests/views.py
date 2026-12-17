@@ -177,3 +177,10 @@ class TaxSales(ReportView):
             "title_source": "tax__name",
         }
     ]
+
+
+class ClientProductSales(ReportView):
+    report_model = SimpleSales
+    date_field = "doc_date"
+    group_by = ["client", "product"]
+    columns = ["client__name", "product__name", "__total__"]

@@ -51,8 +51,8 @@
                 <h1 class="mb-3">Reports, charts &amp; dashboards in a few lines of code.</h1>
                 <p class="lead mb-4">
                     Group-by, time-series, crosstab and pivot reports — each a small Python class,
-                    each chartable with a single line in <b>Highcharts</b> or <b>Chart.js</b> —
-                    or plug in any JS charting library you like (<b>ApexCharts</b> shown as an example).
+                    each chartable with a single line in <b>Highcharts</b>, <b>Chart.js</b> or <b>ApexCharts</b>,
+                    or plug in any JS charting library you like.
                 </p>
                 <div class="d-flex flex-wrap gap-2">
                     <a href="{% url 'product-sales' %}" class="btn btn-primary btn-lg">
@@ -190,16 +190,16 @@
             <div class="card h-100">
                 <div class="card-header"><h3 class="card-title">Pick your chart engine</h3></div>
                 <div class="card-body">
-                    <p class="text-secondary">The same data renders through the engine you choose — just set <code>chart_engine</code>. <b>Highcharts</b> (default) and <b>Chart.js</b> ship built-in; <b>ApexCharts</b> below shows how to plug in <a href="https://django-slick-reporting.readthedocs.io/en/latest/topics/charts.html">any JS charting library</a> of your own.</p>
+                    <p class="text-secondary">The same data renders through the engine you choose: set <code>chart_engine</code>. <b>Highcharts</b> (default), <b>Chart.js</b> and <b>ApexCharts</b> ship built-in, and <a href="https://django-slick-reporting.readthedocs.io/en/latest/topics/charts.html">any JS charting library</a> of your own plugs in the same way.</p>
                     <div class="row g-2 mb-3">
                         <div class="col-4"><div class="srr-engine">Highcharts</div></div>
                         <div class="col-4"><div class="srr-engine">Chart.js</div></div>
-                        <div class="col-4"><div class="srr-engine">ApexCharts<br><small class="text-secondary fw-normal">(custom example)</small></div></div>
+                        <div class="col-4"><div class="srr-engine">ApexCharts</div></div>
                     </div>
                     <div class="list-group list-group-flush">
                         <a class="list-group-item list-group-item-action d-flex justify-content-between" href="{% url 'highcharts-examples' %}">Highcharts examples <span>→</span></a>
                         <a class="list-group-item list-group-item-action d-flex justify-content-between" href="{% url 'chartjs-examples' %}">Chart.js examples <span>→</span></a>
-                        <a class="list-group-item list-group-item-action d-flex justify-content-between" href="{% url 'apexcharts-examples' %}">ApexCharts examples (custom engine) <span>→</span></a>
+                        <a class="list-group-item list-group-item-action d-flex justify-content-between" href="{% url 'apexcharts-examples' %}">ApexCharts examples <span>→</span></a>
                     </div>
                     <a href="https://django-slick-reporting.readthedocs.io/en/latest/topics/charts.html" class="btn btn-primary w-100 mt-3">Add your own chart engine →</a>
                 </div>
