@@ -6,6 +6,10 @@ Time Series Reports
 A Time series report is a report that is generated for a periods of time.
 The period can be daily, weekly, monthly, yearly or custom, calculations will be performed for each period in the time series.
 
+Periods start at the report's start date. The last period of a built-in pattern stops at the report's end
+date: a monthly report from 1 to 15 July has one column that totals those 15 days. Custom dates keep their
+own bounds.
+
 General use case
 ----------------
 
