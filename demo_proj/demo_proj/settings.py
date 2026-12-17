@@ -58,7 +58,7 @@ INSTALLED_APPS = [
     "crispy_forms",
     "crispy_bootstrap5",
     "slick_reporting",
-    "slick_reporting.dashboard",
+    # "slick_reporting.dashboards",
 ]
 
 MIDDLEWARE = [
@@ -203,7 +203,6 @@ SLICK_REPORTING_SETTINGS = {
 STATIC_ROOT = os.getenv("STATIC_ROOT", BASE_DIR / "collected_static")
 MEDIA_ROOT = os.getenv("MEDIA_ROOT", str(BASE_DIR / "media"))
 
-LOGIN_URL = "/admin/login/"
 # Error reporting: the deploy writes SENTRY_DSN, SENTRY_ENVIRONMENT and SENTRY_RELEASE into .env.
 # An empty DSN loads no SDK.
 SENTRY_DSN = os.getenv("SENTRY_DSN", "")
