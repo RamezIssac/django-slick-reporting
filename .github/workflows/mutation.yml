@@ -1,0 +1,41 @@
+name: Mutation testing
+
+# Mutation testing and coverage of the slick_reporting lines a PR changed; report only (see CONTRIBUTING.md).
+# pr-comment.yml posts mutants/comment.md on the PR.
+on:
+  pull_request:
+    branches: [ "develop", "master" ]
+
+jobs:
+  mutation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      BASE: origin/${{ github.base_ref }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r tests/requirements-mutation.txt
+
+      # Exits 0 whatever survives; writes the job summary and mutants/comment.md.
+      - name: Mutate the lines this PR changed
+        run: python scripts/mutate_changed.py "$BASE"
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pr-comment
+          path: mutants/comment.md
+          retention-days: 1

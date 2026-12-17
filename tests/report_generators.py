@@ -412,7 +412,16 @@ class GeneratorClassWithAttrsAs(ReportGenerator):
     columns = ["get_icon", "slug", "name"]
 
 
-class ClientTotalBalancesWithShowEmptyFalse(ClientTotalBalance):
-    report_slug = None
-    default_order_by = "-__balance__"
-    show_empty_records = False
+class ClientProductTotalBalance(ClientTotalBalance):
+    group_by = ["client", "product"]
+    columns = ["client__name", "product__name", "__balance__", "__total__"]
+
+
+class ClientProductMonthlySeries(ClientSalesMonthlySeries):
+    group_by = ["client", "product"]
+    columns = ["client__name", "product__name"]
+
+
+class ProductCountryClientSalesMatrix(ProductClientSalesMatrix):
+    group_by = ["product", "client__country"]
+    columns = ["product__name", "client__country"]

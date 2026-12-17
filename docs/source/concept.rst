@@ -47,7 +47,7 @@ Detailed information about main on Django Slick Reporting's main components
     #. :ref:`Computation Field <computation_field>`: a calculation unit,like a Sum or a Count of a certain field.
        Computation field class set how the calculation should be done. ComputationFields can also depend on each other.
 
-    #. Charting JS helpers: Highcharts and Charts js helpers libraries to plot the data generated. so you can create the chart in 1 line in the view
+    #. Charting JS helpers: Highcharts, Chart.js and ApexCharts helpers to plot the data generated. so you can create the chart in 1 line in the view
 
 
 

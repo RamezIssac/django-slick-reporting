@@ -16,6 +16,7 @@ TUTORIAL = [
 GROUP_BY = [
     ("group-by-report", reports.GroupByReport),
     ("group-by-traversing-field", reports.GroupByTraversingFieldReport),
+    ("group-by-several-fields", reports.GroupBySeveralFieldsReport),
     ("group-by-custom-queryset", reports.GroupByCustomQueryset),
     ("no-group-by", reports.NoGroupByReport),
 ]

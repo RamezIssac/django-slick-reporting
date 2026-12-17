@@ -11,10 +11,16 @@ repos:
     rev: 23.3.0
     hooks:
     - id: black
-      language_version: python3.9
 
 - repo: https://github.com/astral-sh/ruff-pre-commit
   # Ruff version.
   rev: v0.0.287
   hooks:
     - id: ruff
+
+# qa-gates: CI runs these hooks in advisory mode, see .github/workflows/qa.yml.
+- repo: https://github.com/RamezIssac/qa-gates
+  rev: v1
+  hooks: [{id: docstrings}, {id: docstring-length}, {id: type-hints}, {id: complexity}, {id: complexity-baseline},
+          {id: positional-args}, {id: size}, {id: hotspots}, {id: comment-blocks}, {id: em-dash},
+          {id: docs-language}, {id: private-names}, {id: single-use}, {id: name-leak}]

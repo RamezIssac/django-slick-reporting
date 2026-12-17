@@ -173,13 +173,6 @@ LOGGING = {
 }
 
 SLICK_REPORTING_SETTINGS = {
-    "CHARTS": {
-        "apexcharts": {
-            "entryPoint": "DisplayApexPieChart",
-            "js": ("https://cdn.jsdelivr.net/npm/apexcharts", "slick_reporting/slick_reporting.chartsjs.js"),
-            "css": {"all": ("https://cdn.jsdelivr.net/npm/apexcharts/dist/apexcharts.min.css",)},
-        },
-    },
     # "Ask the data" assistant, powered by OpenRouter (https://openrouter.ai)
     # using a free-tier model. Put your key in the OPENROUTER_API_KEY env var
     # (never in this file). Override the model via SLICK_REPORTING_LLM_MODEL;
@@ -211,3 +204,15 @@ STATIC_ROOT = os.getenv("STATIC_ROOT", BASE_DIR / "collected_static")
 MEDIA_ROOT = os.getenv("MEDIA_ROOT", str(BASE_DIR / "media"))
 
 LOGIN_URL = "/admin/login/"
+# Error reporting: the deploy writes SENTRY_DSN, SENTRY_ENVIRONMENT and SENTRY_RELEASE into .env.
+# An empty DSN loads no SDK.
+SENTRY_DSN = os.getenv("SENTRY_DSN", "")
+if SENTRY_DSN:
+    import sentry_sdk
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        environment=os.getenv("SENTRY_ENVIRONMENT") or "production",
+        release=os.getenv("SENTRY_RELEASE") or None,  # pragma: no mutate
+        data_collection={"user_info": False},
+    )

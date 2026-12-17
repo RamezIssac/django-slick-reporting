@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import skipIf
 
 from django.contrib.auth import get_user_model
 from django.db import connection
@@ -12,6 +13,11 @@ from django.utils import timezone
 
 from . import helpers
 from .models import Client, MonthlySalesSummary, Product, ProductCategory, SalesTransaction
+
+try:
+    import weasyprint
+except (ImportError, OSError):  # OSError: WeasyPrint is installed but its system libraries are missing
+    weasyprint = None
 
 ALL_REPORTS = (
     helpers.TUTORIAL + helpers.GROUP_BY + helpers.TIME_SERIES + helpers.CROSSTAB + helpers.PIVOT + helpers.OTHER
@@ -149,6 +155,23 @@ class DemoSanityTests(TestCase):
                 f"All crosstab values are zero/empty for {name} — group key lookup is broken",
             )
 
+    def test_custom_export_page_offers_the_pdf_action(self):
+        """The demo report's form shows the "Export PDF" button next to the built-in exports."""
+        response = self.client.get("/custom-export/")
+        self.assertContains(response, 'data-export-parameter="pdf"')
+        self.assertContains(response, "Export PDF")
+
+    @skipIf(weasyprint is None, "WeasyPrint is not installed")
+    def test_custom_export_pdf_is_a_pdf_download(self):
+        """``?_export=pdf`` on the demo report returns its print page rendered to PDF by WeasyPrint."""
+        response = self.client.get(
+            "/custom-export/", data={"start_date": "2024-01-01", "end_date": "2024-12-31", "_export": "pdf"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertEqual(response["Content-Disposition"], 'attachment; filename="Custom Export Report.pdf"')
+        self.assertTrue(b"".join(response.streaming_content).startswith(b"%PDF-"))
+
 
 class DotenvSettingsTests(SimpleTestCase):
     """demo_proj.settings picks up deployment vars from a .env next to manage.py.
@@ -159,7 +182,8 @@ class DotenvSettingsTests(SimpleTestCase):
 
     PROBE_VAR = "SLICK_DEMO_DOTENV_PROBE"
 
-    def import_settings_probe(self, dotenv_path, extra_environ=None):
+    def import_settings_probe(self, dotenv_path, extra_environ=None, probe=None):
+        """Import demo_proj.settings in a fresh interpreter and return what `probe` prints."""
         demo_dir = Path(__file__).resolve().parent.parent  # the manage.py directory
         env = os.environ.copy()
         env.pop(self.PROBE_VAR, None)
@@ -169,7 +193,8 @@ class DotenvSettingsTests(SimpleTestCase):
             [
                 sys.executable,
                 "-c",
-                f"import os; import demo_proj.settings; print(os.environ.get('{self.PROBE_VAR}', ''))",
+                "import os, sys; import demo_proj.settings; "
+                + (probe or f"print(os.environ.get('{self.PROBE_VAR}', ''))"),
             ],
             cwd=demo_dir,
             env=env,
@@ -195,3 +220,27 @@ class DotenvSettingsTests(SimpleTestCase):
                 self.import_settings_probe(env_file, {self.PROBE_VAR: "from-operator-env"}),
                 "from-operator-env",
             )
+
+    def test_empty_sentry_dsn_loads_no_sdk(self):
+        """An empty SENTRY_DSN leaves sentry_sdk unimported and uninitialised."""
+        probe = "print('sentry_sdk' in sys.modules)"
+        self.assertEqual(self.import_settings_probe(os.devnull, {"SENTRY_DSN": ""}, probe=probe), "False")
+
+    def test_sentry_dsn_initialises_sdk_from_env(self):
+        """A SENTRY_DSN starts the SDK with the environment and release from the env, user info off."""
+        sentry_env = {
+            "SENTRY_DSN": "https://key@errors.example.com/1",
+            "SENTRY_ENVIRONMENT": "staging",
+            "SENTRY_RELEASE": "abc123",
+        }
+        probe = (
+            "import sentry_sdk; c = sentry_sdk.get_client(); o = c.options; "
+            "print(c.is_active(), o['environment'], o['release'], o['data_collection']['user_info'])"
+        )
+        self.assertEqual(self.import_settings_probe(os.devnull, sentry_env, probe=probe), "True staging abc123 False")
+
+    def test_sentry_environment_defaults_to_production(self):
+        """Without SENTRY_ENVIRONMENT the SDK reports the production environment."""
+        probe = "import sentry_sdk; print(sentry_sdk.get_client().options['environment'])"
+        sentry_env = {"SENTRY_DSN": "https://key@errors.example.com/1", "SENTRY_ENVIRONMENT": ""}
+        self.assertEqual(self.import_settings_probe(os.devnull, sentry_env, probe=probe), "production")

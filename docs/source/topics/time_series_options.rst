@@ -223,6 +223,83 @@ Example:
 
 
 
+.. _custom_date_filter:
+
+Report on records with a start and an end date
+----------------------------------------------
+With ``start_date_field_name`` and ``end_date_field_name`` set, ``date_filter`` picks how a record counts in the report
+and in each time series period:
+
+* ``"containment"``, the default, counts a record in a period only when it starts and ends inside it. A record counts
+  in at most one period. One that crosses a period boundary counts in the report total and in no period, and the
+  period columns add up to at most the total.
+* ``"overlap"`` counts a record in every period it is active, and an empty end date means it still runs. The period
+  columns can add up to more than the total.
+
+Set it on the view:
+
+.. code-block:: python
+
+    from django.db import models
+    from django.db.models import Sum
+
+    from slick_reporting.fields import ComputationField
+    from slick_reporting.views import ReportView
+
+
+    class Subscription(models.Model):
+        plan = models.CharField(max_length=20)
+        start_date = models.DateField()
+        # empty while the subscription runs
+        end_date = models.DateField(null=True, blank=True)
+        amount = models.IntegerField()
+
+
+    amount = ComputationField.create(Sum, "amount", name="amount_sum")
+
+
+    class SubscriptionsPerMonth(ReportView):
+        report_model = Subscription
+        start_date_field_name = "start_date"
+        end_date_field_name = "end_date"
+        date_filter = "overlap"
+        group_by = "plan"
+        columns = ["plan", amount]
+        time_series_pattern = "monthly"
+        time_series_columns = [amount]
+
+A subscription from March 10 to May 20 counts in March, April and May with ``"overlap"``, and in no month with
+``"containment"``. Both rules count it in the 2020 total. A subscription with an empty end date counts in every month
+from its start with ``"overlap"``.
+
+Other rules
+'''''''''''
+``ReportGenerator.get_date_filters(start_date, end_date, column=None)`` builds the date filter for the report rows
+and for every computation column, including each time series period and crosstab column. It returns a list of ``Q``
+objects and a dict of lookups, and ``end_date`` is exclusive. Override it on a generator subclass and set
+``report_generator_class`` on the view. This rule counts a subscription in the period it starts in:
+
+.. code-block:: python
+
+    from slick_reporting.generator import ReportGenerator
+
+
+    class StartedInPeriodGenerator(ReportGenerator):
+        def get_date_filters(self, start_date, end_date, column=None):
+            return [], {"start_date__gte": start_date, "start_date__lt": end_date}
+
+
+    class SubscriptionsStartedPerMonth(SubscriptionsPerMonth):
+        report_generator_class = StartedInPeriodGenerator
+
+``column`` is ``None`` for the report rows. For a computation column it is the parsed column: its ``name``, its
+``ref`` (the ``ComputationField`` class) and, in a time series, the period's ``start_date`` and ``end_date``.
+
+Note: keep the ``<start field>__gte`` lookup in the dict for a report with an opening balance column (``__fb__``,
+``__balance__``), as ``"containment"`` does, and not only ``Q`` objects as ``"overlap"`` returns, because the opening
+balance moves that lookup to before the report start and raises ``ImproperlyConfigured`` without it.
+
+
 .. _time_series_options:
 
 Time Series Options

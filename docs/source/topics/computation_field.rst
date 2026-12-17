@@ -158,6 +158,15 @@ The results are prepared in 2 main stages
             # does the calculation for each record, return a value
             pass
 
+.. _computation_field_group_key:
+
+The group key
+~~~~~~~~~~~~~
+
+``current_pk`` is the group value of the record as a string. When ``group_by`` is a list of fields, it is a tuple
+holding one string per field, in the order of ``group_by``. A custom ``prepare`` that groups its own results can key
+them with ``ComputationField.get_group_key(row, group_by)``, which builds the same key for one field or several.
+
 Bundled Report Fields
 ---------------------
 As this project came form an ERP background, there are some bundled report fields that you can use out of the box.

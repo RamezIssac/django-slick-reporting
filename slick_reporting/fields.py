@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 from warnings import warn
 
+from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Q, Sum
 from django.template.defaultfilters import date as date_filter
 from django.utils.translation import gettext_lazy as _
@@ -144,13 +145,22 @@ class ComputationField:
         requires = cls.requires or []
         return [field_registry.get_field_by_name(x) if isinstance(x, str) else x for x in requires]
 
+    @staticmethod
+    def get_group_key(row, group_by):
+        """Return the key a grouped result is stored and looked up under.
+        One field name gives the value as a str; a tuple or list of names gives a tuple of str."""
+        if isinstance(group_by, str):
+            return str(row[group_by])
+        return tuple(str(row[name]) for name in group_by)
+
     def apply_aggregation(self, queryset, group_by=""):
         annotation = self.calculation_method(self.calculation_field)
         if self.group_by_custom_querysets:
             return queryset.aggregate(annotation)
         elif group_by:
-            queryset = queryset.values(group_by).annotate(annotation)
-            queryset = {str(x[self.group_by]): x for x in queryset}
+            fields = [group_by] if isinstance(group_by, str) else group_by
+            queryset = queryset.values(*fields).annotate(annotation)
+            queryset = {self.get_group_key(x, group_by): x for x in queryset}
         else:
             queryset = queryset.aggregate(annotation)
         return queryset
@@ -329,7 +339,8 @@ class ComputationField:
                 elif self.group_by_custom_querysets:
                     value = results[int(current_obj)][annotation]
                 else:
-                    value = results.get(str(current_obj), {}).get(annotation, 0)
+                    key = current_obj if isinstance(current_obj, tuple) else str(current_obj)
+                    value = results.get(key, {}).get(annotation, 0)
             output.append(value)
         return output
 
@@ -406,8 +417,12 @@ class FirstBalanceField(ComputationField):
     ):
         extra_filters = kwargs_filters or {}
         if self.date_field:
-            from_date_value = extra_filters.get(f"{self.date_field}__gte")
-            extra_filters.pop(f"{self.date_field}__gte", None)
+            from_date_value = extra_filters.pop(f"{self.date_field}__gte", None)
+            if from_date_value is None:
+                raise ImproperlyConfigured(
+                    f"{self.name} computes the balance before the report start from a `{self.date_field}__gte` "
+                    f"date lookup, which the containment date_filter provides."
+                )
             extra_filters[f"{self.date_field}__lt"] = from_date_value
         return super().prepare(q_filters, kwargs_filters, main_queryset, group_by, prevent_group_by, **kwargs)
 

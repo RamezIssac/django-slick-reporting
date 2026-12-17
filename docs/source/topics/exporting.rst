@@ -31,27 +31,46 @@ and you can override the function and its attributes to customize the button tex
 Adding an export option
 -----------------------
 
-You can extend the functionality, say you want to export to pdf.
-Add a ``export_pdf`` method to the view class, accepting the report_data json response and return the response you want.
-This ``export_pdf` will be called automatically when url parameter contain ``?_export=pdf``
+Add an ``export_<format>`` method to the view class and list its name in ``export_actions``.
+The method receives the report data (the JSON response) and returns the HTTP response to send.
+``?_export=<format>`` in the url calls it, and the filter form shows one button per listed action.
+The ``title``, ``icon``, ``css_class`` and ``new_window`` attributes of the method set that button.
+An error raised inside the method propagates like any other view error.
 
+Example: a PDF export
+~~~~~~~~~~~~~~~~~~~~~
 
-Example to add a pdf export option:
+The PDF library is the project's choice and stays out of Slick Reporting's requirements.
+The demo project adds a PDF export with `WeasyPrint <https://weasyprint.org/>`_: ``PDFExport`` renders the
+report's print page and converts it to PDF. The PDF has the print page's table and its
+``print_report_header.html`` and ``print_report_footer.html`` overrides.
+
+.. code-block:: console
+
+    pip install weasyprint
+
+Note: install WeasyPrint's system libraries (Pango) as its installation guide describes, not only the pip
+package, because ``import weasyprint`` raises ``OSError`` without them.
+
+.. literalinclude:: ../../../demo_proj/demo_app/pdf_export.py
+    :language: python
+    :caption: pdf_export.py
+
+Add the mixin to a report and list the action:
 
 .. code-block:: python
 
-    class CustomExportReport(GroupByReport):
-        report_title = _("Custom Export Report")
+    from .pdf_export import PDFExportMixin
+
+
+    class ProductSalesReport(PDFExportMixin, ReportView):
+        # ... the report declaration ...
         export_actions = ["export_pdf"]
 
-        def export_pdf(self, report_data):
-            return HttpResponse(f"Dummy PDF Exported {report_data}")
-
-        export_pdf.title = _("Export PDF")
-        export_pdf.icon = "fa fa-file-pdf-o"
-        export_pdf.css_class = "btn btn-primary"
-
-The export function should accept the report_data json response and return the response you want.
+The PDF holds the print page's table; charts are drawn in the browser and are not in it.
+For a PDF with the charts, render the report page with a headless browser.
+A PDF-only layout is a ``template_name`` on ``PDFExport`` that points to a template of your own.
+Another PDF library plugs in the same way: only ``PDFExport.get_response`` changes.
 
 .. note::
 
