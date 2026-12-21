@@ -86,6 +86,8 @@
         let formSelector = $elem.attr('data-form-selector');
         if (formSelector) {
             data = $(formSelector).serialize();
+            const newUrl = window.location.pathname + (data ? '?' + data : '');
+            history.pushState(null, '', newUrl);
         } else {
             if (url === '#') return; // there is no actual url, probably not enough permissions
 
@@ -112,11 +114,23 @@
             refreshReportWidget($(elem));
         });
 
+        if (window.location.search) {
+            $('[data-report-widget][data-no-auto-load]').each(function (i, elem) {
+                refreshReportWidget($(elem));
+            });
+        }
+
         Object.keys(settings["CHARTS"]).forEach(function (key) {
             chartSettings[key] = settings.CHARTS[key].entryPoint;
         })
         $.slick_reporting.report_loader.chart_engines = chartSettings;
         $.slick_reporting.defaults.total_label = settings["MESSAGES"]["TOTAL_LABEL"];
+        $.slick_reporting.defaults.number_format = settings["NUMBER_FORMAT"] || null;
+
+        let datatableLanguage = settings["DATATABLE_LANGUAGE"];
+        if (datatableLanguage && Object.keys(datatableLanguage).length > 0) {
+            $.slick_reporting.datatable.defaults.datatableOptions.language = datatableLanguage;
+        }
     }
 
     function _get_chart_icon(chart_type) {
@@ -182,6 +196,17 @@
             event.preventDefault();
             let $elem = $('[data-report-widget]')
             $.slick_reporting.report_loader.refreshReportWidget($elem)
+        });
+
+        $('body').on('click', '[data-share-report-btn]', function (e) {
+            e.preventDefault();
+            let $btn = $(this);
+            let copiedLabel = $btn.attr('data-copied-label') || 'Copied!';
+            navigator.clipboard.writeText(window.location.href).then(function () {
+                let originalHtml = $btn.html();
+                $btn.html(copiedLabel);
+                setTimeout(function () { $btn.html(originalHtml); }, 2000);
+            });
         });
 
     });
