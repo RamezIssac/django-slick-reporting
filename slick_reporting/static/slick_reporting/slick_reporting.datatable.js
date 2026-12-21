@@ -21,7 +21,7 @@
         let $footerCells = [];
         let footer_colspan = 0;
         let stop_colspan_detection = false;
-        let totals_container = $.slick_reporting.calculateTotalOnColumnArray(data, total_fields);
+        let totals_container = $.slick_reporting.calculateFooterTotals(data, cols);
         let rowCount = 0;
         if (cols && cols.length > 0) {
             let firstColValues = data[cols[0].name];
@@ -83,7 +83,7 @@
         for (let i = 0; i < data['columns'].length; i++) {
             let col = data['columns'][i];
             column_names.push(col['verbose_name']);
-            if (col['is_summable'] === true) {
+            if (col['is_summable'] === true || col['is_running_balance'] === true) {
                 total_fields.push(col['name'])
             }
         }
