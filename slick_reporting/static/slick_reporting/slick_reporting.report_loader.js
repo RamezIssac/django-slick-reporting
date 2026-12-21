@@ -116,7 +116,7 @@
             chartSettings[key] = settings.CHARTS[key].entryPoint;
         })
         $.slick_reporting.report_loader.chart_engines = chartSettings;
-        let messages = settings["MESSAGES"] || {};
+        let messages = settings["MESSAGES"];
         // TOTAL_LABEL is the key this line read before ``total``; settings that set it keep their label.
         let totalLabel = messages.TOTAL_LABEL || messages.total;
         if (totalLabel) $.slick_reporting.defaults.total_label = totalLabel;
