@@ -83,7 +83,7 @@ console.log(JSON.stringify({
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class TestFooterTotalsScript(SimpleTestCase):
-    """The table's total row in ``slick_reporting.js``: empty cells count as 0, a running balance shows its last value."""
+    """The total row in ``slick_reporting.js``: empty cells count as 0, a running balance shows its last value."""
 
     def test_footer_totals(self):
         """Debit and credit with empty cells total; the balance shows the closing value, not a sum."""
