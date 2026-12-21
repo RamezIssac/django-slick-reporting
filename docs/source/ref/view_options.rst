@@ -21,9 +21,9 @@ You can customize it at runtime via the ``get_report_model`` hook.
 .. code-block:: python
 
     class MyReportView(ReportView):
-
         def get_report_model(self):
             from my_app.models import MyReportModel
+
             return MyReportModel.objects.filter(some_field__isnull=False)
 
 
@@ -63,6 +63,7 @@ Our ReportView can have the following group_by options:
 
             from slick_reporting.views import ReportView
 
+
             class MyReport(ReportView):
                 report_model = SalesModel
                 group_by = "product"  # a field on the model
@@ -81,17 +82,19 @@ columns
 -------
 Columns are a list of column names and to make it more flexible,
 you can pass a tuple of column name and options.
-The options are only `verbose_name` and `is_summable`.
+The options are `verbose_name`, `is_summable` and `is_running_balance`.
+A summable column shows its sum in the table's total row; a running balance column shows its last row's value there.
 
 like this:
 
 .. code-block:: python
 
         class MyReport(ReportView):
-                    columns = [
-                        "id",
-                        ("name", {"verbose_name": "My verbose name", "is_summable": False}),
-                        ]
+            columns = [
+                "id",
+                ("name", {"verbose_name": "My verbose name", "is_summable": False}),
+                ("balance", {"is_running_balance": True}),
+            ]
 
 
 
@@ -116,18 +119,18 @@ Example:
                 from slick_reporting.registry import field_registry
                 from slick_reporting.views import ReportView
 
+
                 @field_registry.register
                 class MyTotalReportField(ComputationField):
                     name = "__some_special_name__"
+
 
                 class MyReport(ReportView):
                     columns = [
                         ComputationField.create(Sum, "value", verbose_name=_("Value"), name="value"),
                         # a computation field created on the fly
-
-                        MyTotalReportField, # Added a a class
-
-                        "__some_special_name__", # added by name
+                        MyTotalReportField,  # Added a a class
+                        "__some_special_name__",  # added by name
                     ]
 
 For more information: :ref:`computation_field`
@@ -150,7 +153,8 @@ Implying that the group_by is set to a field on the report_model.
                 # ...
             ]
 
-         # If the group_by is traversing then the available columns would be of the model at the end of the traversing
+
+        # If the group_by is traversing then the available columns would be of the model at the end of the traversing
         class MyOtherReport(ReportView):
             report_model = MySales
             group_by = "client__agent"
@@ -179,14 +183,18 @@ The callable should accept the following arguments
 .. code-block:: python
 
     class Report(ReportView):
-        columns = [ "field_on_group_by_model", "group_by_model__traversing_field",
-                    "get_attribute", ComputationField.create(name="example")]
+        columns = [
+            "field_on_group_by_model",
+            "group_by_model__traversing_field",
+            "get_attribute",
+            ComputationField.create(name="example"),
+        ]
 
         def get_attribute(self, obj: dict, row: dict):
-             # obj: a dictionary of the current group_by row
-             # row: a the current row of the report.
+            # obj: a dictionary of the current group_by row
+            # row: a the current row of the report.
 
-            return f"{obj["field_on_group_by_model_2"]} - {row["group_by_model__traversing_field"]}"
+            return f"{obj['field_on_group_by_model_2']} - {row['group_by_model__traversing_field']}"
 
         get_attribute.verbose_name = "My awesome title"
 
@@ -243,7 +251,7 @@ A list of Chart objects representing the charts you want to attach to the report
                 chart_settings = [
                     Chart(
                         title="Browsers",
-                        type=Chart.PIE, # or just string "bar"
+                        type=Chart.PIE,  # or just string "bar"
                         title_source=["user_agent"],
                         data_source=["count__id"],
                         plot_total=False,

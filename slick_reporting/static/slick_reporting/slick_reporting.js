@@ -35,6 +35,13 @@
         return false;
     }
 
+    function toNumber(val) {
+        // A cell value as a number for totals: empty cells (null, '', '-') count as 0, thousands commas are dropped
+        if (val === null || val === undefined || val === '' || val === '-') return 0;
+        if (typeof (val) == 'string') val = val.replace(/,/g, '');
+        return parseFloat(val);
+    }
+
     function calculateTotalOnObjectArray(data, columns) {
         // Compute totals in array of objects
         // example :
@@ -48,17 +55,7 @@
                 if (typeof total_container[columns[i]] == 'undefined') {
                     total_container[columns[i]] = 0;
                 }
-                let val = data[r][columns[i]];
-                if (val === '-') val = 0;
-
-                else if (typeof (val) == 'string') {
-                    try {
-                        val = val.replace(/,/g, '');
-                    } catch (err) {
-                        console.log(err, val, typeof (val));
-                    }
-                }
-                total_container[columns[i]] += parseFloat(val);
+                total_container[columns[i]] += toNumber(data[r][columns[i]]);
             }
         }
         return total_container;
@@ -75,20 +72,20 @@
             let values = data[columns[i]] || [];
             total_container[columns[i]] = 0;
             for (let r = 0; r < values.length; r++) {
-                let val = values[r];
-                if (val === '-') val = 0;
-
-                else if (typeof (val) == 'string') {
-                    try {
-                        val = val.replace(/,/g, '');
-                    } catch (err) {
-                        console.log(err, val, typeof (val));
-                    }
-                }
-                total_container[columns[i]] += parseFloat(val);
+                total_container[columns[i]] += toNumber(values[r]);
             }
         }
         return total_container;
+    }
+
+    function calculateFooterTotals(data, columns) {
+        // Footer value per column definition: the sum of a summable column, the last row's value of a running balance
+        let totals = calculateTotalOnColumnArray(data, columns.filter(c => c.is_summable === true).map(c => c.name));
+        columns.filter(c => c.is_running_balance === true).forEach(function (col) {
+            let values = data[col.name] || [];
+            totals[col.name] = values.length ? values[values.length - 1] : '';
+        });
+        return totals;
     }
 
     function getReportRowCount(response) {
@@ -161,6 +158,7 @@
         'getObjFromArray': getObjFromArray,
         'calculateTotalOnObjectArray': calculateTotalOnObjectArray,
         'calculateTotalOnColumnArray': calculateTotalOnColumnArray,
+        'calculateFooterTotals': calculateFooterTotals,
         'getReportRowCount': getReportRowCount,
         'dataToRows': dataToRows,
         'escapeHtml': escapeHtml,

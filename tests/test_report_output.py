@@ -1,0 +1,96 @@
+import datetime
+import json
+import shutil
+import subprocess
+import unittest
+from zoneinfo import ZoneInfo
+
+from django.contrib.staticfiles import finders
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
+
+from slick_reporting.generator import ReportGenerator
+from slick_reporting.views import ExportToCSV, ReportView, format_datetime
+
+from .models import SimpleSales
+
+UTC = datetime.timezone.utc
+CAIRO = ZoneInfo("Africa/Cairo")
+# The 1 December morning shift: 00:00 in Cairo, stored as 22:00 UTC the day before.
+SHIFT_UTC = datetime.datetime(2026, 11, 30, 22, 0, tzinfo=UTC)
+SHIFT_CAIRO = datetime.datetime(2026, 12, 1, 0, 0, tzinfo=CAIRO)
+
+
+@override_settings(USE_TZ=True, TIME_ZONE="Africa/Cairo")
+class TestReportDatesInLocalTime(SimpleTestCase):
+    """Report dates show in the active time zone in the JSON response and in CSV, whatever offset they carry."""
+
+    def test_format_datetime(self):
+        """UTC and local values of the same instant format alike; naive values and other types are kept as given."""
+        self.assertEqual(format_datetime(SHIFT_UTC), "2026-12-01 00:00")
+        self.assertEqual(format_datetime(SHIFT_CAIRO), "2026-12-01 00:00")
+        self.assertEqual(format_datetime(datetime.datetime(2026, 11, 30, 22, 0)), "2026-11-30 22:00")  # noqa: DTZ001
+        self.assertEqual(format_datetime(datetime.date(2026, 12, 1)), datetime.date(2026, 12, 1))
+        self.assertEqual(format_datetime("x"), "x")
+
+    @override_settings(USE_TZ=False)
+    def test_format_datetime_without_time_zone_support(self):
+        """With USE_TZ off, a naive datetime formats as it is."""
+        self.assertEqual(format_datetime(datetime.datetime(2026, 12, 1, 9, 5)), "2026-12-01 09:05")  # noqa: DTZ001
+
+    def test_json_response(self):
+        """The JSON response writes both rows of a statement as the same local time."""
+        payload = json.loads(ReportView().serialize_to_json({"data": {"date": [SHIFT_CAIRO, SHIFT_UTC]}}))
+        self.assertEqual(payload["data"]["date"], ["2026-12-01 00:00", "2026-12-01 00:00"])
+
+    def test_csv_rows(self):
+        """The CSV writes local times with no mixed offsets, other values unchanged."""
+        report_data = {
+            "columns": [{"name": "date", "verbose_name": "Date"}, {"name": "value", "verbose_name": "Value"}],
+            "data": {"date": [SHIFT_CAIRO, SHIFT_UTC], "value": [None, 2714]},
+        }
+        rows = list(ExportToCSV(RequestFactory().get("/"), report_data, "statement").get_rows())
+        self.assertEqual(rows, [("Date", "Value"), ["2026-12-01 00:00", None], ["2026-12-01 00:00", 2714]])
+
+
+class TestRunningBalanceColumnOption(TestCase):
+    """The ``is_running_balance`` column option reaches the front end column definitions."""
+
+    def test_columns_data(self):
+        """A column marked as running balance says so; other columns default to False."""
+        generator = ReportGenerator(
+            report_model=SimpleSales,
+            group_by="client",
+            columns=["name", ("__balance__", {"is_running_balance": True})],
+            date_field="doc_date",
+        )
+        flags = {col["name"]: col["is_running_balance"] for col in generator.get_columns_data()}
+        self.assertEqual(flags, {"name": False, "__balance__": True})
+
+
+NODE_FOOTER_SCRIPT = """
+global.jQuery = {};
+require(process.argv[1]);
+const sr = jQuery.slick_reporting;
+const data = {debit: [null, 2714, 1732], credit: [null, null, 500], balance: [8758076, 8760790, 8761022]};
+const columns = [{name: 'debit', is_summable: true}, {name: 'credit', is_summable: true},
+                 {name: 'balance', is_summable: '', is_running_balance: true}];
+console.log(JSON.stringify({
+    footer: sr.calculateFooterTotals(data, columns),
+    objects: sr.calculateTotalOnObjectArray([{v: null}, {v: '1,000'}, {v: '-'}, {v: 5}], ['v']),
+}));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class TestFooterTotalsScript(SimpleTestCase):
+    """The total row in ``slick_reporting.js``: empty cells count as 0, a running balance shows its last value."""
+
+    def test_footer_totals(self):
+        """Debit and credit with empty cells total; the balance shows the closing value, not a sum."""
+        script = finders.find("slick_reporting/slick_reporting.js")
+        output = subprocess.run(
+            ["node", "-e", NODE_FOOTER_SCRIPT, script], capture_output=True, text=True, check=True
+        ).stdout
+        result = json.loads(output)
+        self.assertEqual(result["footer"], {"debit": 4446, "credit": 500, "balance": 8761022})
+        self.assertEqual(result["objects"], {"v": 1005})
