@@ -9,6 +9,7 @@ from django.contrib.auth.mixins import UserPassesTestMixin
 from django.db.models import Q
 from django.forms import modelform_factory
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
+from django.utils import timezone
 from django.utils.encoding import force_str
 from django.utils.functional import Promise
 from django.views.generic import FormView
@@ -36,6 +37,15 @@ def dictsort(value, arg, desc=False):
     return sorted(value, key=lambda x: x[arg], reverse=desc)
 
 
+def format_datetime(value):
+    """Return a datetime as "YYYY-MM-DD HH:MM" in the active time zone; other values pass through unchanged."""
+    if not isinstance(value, datetime.datetime):
+        return value
+    if timezone.is_aware(value):
+        value = timezone.localtime(value)
+    return value.strftime("%Y-%m-%d %H:%M")
+
+
 class ExportToCSV:
     def get_filename(self):
         return self.report_title
@@ -54,7 +64,7 @@ class ExportToCSV:
         columns, verbose_names = self.get_columns()
         yield verbose_names
         for row in ReportGenerator.columns_to_rows(self.report_data["data"], columns):
-            yield [row[col_name] for col_name in columns]
+            yield [format_datetime(row[col_name]) for col_name in columns]
 
     def get_columns(self, extra_context=None):
         return list(zip(*[(x["name"], x["verbose_name"]) for x in self.report_data["columns"]]))
@@ -267,8 +277,8 @@ class ReportViewBase(ReportGeneratorAPI, UserPassesTestMixin, FormView):
         """Returns the JSON string for the compiled data object."""
 
         def date_handler(obj):
-            if type(obj) is datetime.datetime:
-                return obj.strftime("%Y-%m-%d %H:%M")
+            if isinstance(obj, datetime.datetime):
+                return format_datetime(obj)
             elif hasattr(obj, "isoformat"):
                 return obj.isoformat()
             elif isinstance(obj, Promise):

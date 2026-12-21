@@ -1137,6 +1137,7 @@ class ReportGenerator(ReportGeneratorAPI):
                     "visible": col.get("visible", True),
                     "type": col.get("type", "text"),
                     "is_summable": col.get("is_summable", ""),
+                    "is_running_balance": col.get("is_running_balance", False),
                 }
             )
         return data

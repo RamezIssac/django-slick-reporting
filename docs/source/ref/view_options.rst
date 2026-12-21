@@ -81,7 +81,8 @@ columns
 -------
 Columns are a list of column names and to make it more flexible,
 you can pass a tuple of column name and options.
-The options are only `verbose_name` and `is_summable`.
+The options are `verbose_name`, `is_summable` and `is_running_balance`.
+A summable column shows its sum in the table's total row; a running balance column shows its last row's value there.
 
 like this:
 
@@ -91,6 +92,7 @@ like this:
                     columns = [
                         "id",
                         ("name", {"verbose_name": "My verbose name", "is_summable": False}),
+                        ("balance", {"is_running_balance": True}),
                         ]
 
 

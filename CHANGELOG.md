@@ -26,6 +26,9 @@ All notable changes to this project will be documented in this file.
   one field. Columns are report model paths that start at a group field (``client__name``). Custom computation
   fields receive the combination as a tuple in ``current_pk``; ``ComputationField.get_group_key()`` builds that key.
   A string ``group_by`` is unchanged.
+- **A running balance column shows its closing balance in the table's total row.** Mark it with the column option
+  ``("balance", {"is_running_balance": True})``: the footer shows the last row's value. ``get_columns_data()``
+  sends ``is_running_balance`` to the front end.
 
 ### Changed
 
@@ -45,6 +48,11 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Report dates show in the active time zone on screen and in CSV.** The JSON response formatted an aware
+  datetime in UTC (a midnight row in Cairo read "22:00" of the day before), and the CSV wrote each value with its own
+  UTC offset. Both now write ``YYYY-MM-DD HH:MM`` in the active time zone through ``views.format_datetime()``.
+- **The table's total row adds columns with empty cells.** A summable column holding ``None`` in any row totaled to
+  ``NaN`` and showed a blank total (a debit/credit statement left both totals blank). Empty cells now count as 0.
 - **The form's default start and end dates follow the clock** (#101). They were computed once when
   ``slick_reporting.app_settings`` was imported, and a server process started before midnight still defaulted the
   report to the day it started and left out rows dated today. A value a project sets in
