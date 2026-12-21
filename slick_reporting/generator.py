@@ -1171,6 +1171,7 @@ class ReportGenerator(ReportGeneratorAPI):
                 "visible": col.get("visible", True),
                 "type": col_type,
                 "is_summable": True if col["name"] in self.total_columns else col.get("is_summable", ""),
+                "is_running_balance": col.get("is_running_balance", False),
             }
             if "start_date" in col:
                 entry["period"] = {
