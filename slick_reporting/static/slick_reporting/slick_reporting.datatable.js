@@ -92,7 +92,7 @@
 
         datatable_container.html(constructTable(
             $.slick_reporting.datatable.defaults.tableCssClass, data['columns'], column_names,
-            provide_total, opts.messages.total, total_fields, data.data));
+            provide_total, opts.messages.total || $.slick_reporting.defaults.total_label, total_fields, data.data));
         initializeReportDatatable(datatable_container.find('table'), data, opts);
 
         if (typeof (successFunction) === 'function') {
@@ -187,7 +187,7 @@ $.slick_reporting.datatable.defaults = {
     enableFixedHeader: false,
     fixedHeaderZindex: 2001,
     messages: {
-        total: $.slick_reporting.defaults.total_label,
+        total: null,  // null: $.slick_reporting.defaults.total_label, read when the table is built
     },
     tableCssClass: 'table table-xxs datatable-basic table-bordered table-striped table-hover ',
 
