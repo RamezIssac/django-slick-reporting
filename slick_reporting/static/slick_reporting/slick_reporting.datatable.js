@@ -8,6 +8,10 @@
 (function ($) {
     let _cache = {};
     let _instances = {}
+    // Screen only, a printed report lays the table out as before. The minmax(0, 1fr) column keeps the table
+    // out of the card's minimum width.
+    $('<style>').text('@media screen { .slick-reporting-table-scroll { display: grid; ' +
+        'grid-template-columns: minmax(0, 1fr); overflow-x: auto; } }').appendTo('head');
 
 
     function constructTable(css_class, cols, cols_names, add_footer, total_verbose, total_fields, data) {
@@ -162,6 +166,10 @@
         datatableOptions.data = $.slick_reporting.dataToRows(data);
         datatableOptions.columns = getDatatableColumns(data);
         datatableOptions.initComplete = function (settings, json) {
+            // A wide table scrolls inside its own box, or inside the one DataTables builds for scrollX and scrollY.
+            let scrollBox = settings.nScrollBody ? $(settings.nScrollBody).parent()
+                : $(settings.nTable).wrap('<div>').parent();
+            scrollBox.addClass('slick-reporting-table-scroll');
             setTimeout(function () {
                 if (opts.enableFixedHeader) {
                     new $.fn.dataTable.FixedHeader(dt, {"zTop": "2001"});
@@ -169,6 +177,11 @@
             }, 100);
 
         };
+        // DataTables keeps a percentage width and does not pin the table to its first pixel width.
+        // scrollX and scrollY size their own header, body and footer tables.
+        if (!datatableOptions.scrollX && !datatableOptions.scrollY) {
+            $(tableSelector).css('width', '100%');
+        }
         _instances[data.report_slug] = $(tableSelector).DataTable(datatableOptions);
     }
 

@@ -85,9 +85,9 @@ All notable changes to this project will be documented in this file.
   ```python
   SLICK_REPORTING_SETTINGS = {
       "NUMBER_FORMAT": {
-          "decimal_places": 2,       # digits after the decimal point
-          "use_locale": True,        # use browser Intl.NumberFormat (recommended)
-          "thousands_separator": ",", # used only when use_locale=False
+          "decimal_places": 2,  # digits after the decimal point
+          "use_locale": True,  # use browser Intl.NumberFormat (recommended)
+          "thousands_separator": ",",  # used only when use_locale=False
       }
   }
   ```
@@ -98,7 +98,9 @@ All notable changes to this project will be documented in this file.
 
   ```python
   # Integer quantity — no decimal places
-  QuantityField = ComputationField.create(Sum, "quantity", name="qty", number_format={"decimal_places": 0})
+  QuantityField = ComputationField.create(
+      Sum, "quantity", name="qty", number_format={"decimal_places": 0}
+  )
 
   # Subclass approach
   class RevenueField(ComputationField):
@@ -126,6 +128,11 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A wide report table scrolls inside its card, the page does not scroll sideways.** On a dashboard or a report page
+  a table wider than its card pushed past the card and the whole page scrolled (164 px on a 1440 px dashboard).
+  ``slick_reporting.datatable.js`` now puts the table in a scroll box on screen, for every theme and in right-to-left
+  pages; a printed report lays the table out as before. With DataTables' own ``scrollX`` or ``scrollY`` its scroll box
+  is used, and in a CSS grid or an auto ``.col`` column that box no longer widens the card.
 - **Report dates show in the active time zone on screen and in CSV.** The JSON response formatted an aware
   datetime in UTC (a midnight row in Cairo read "22:00" of the day before), and the CSV wrote each value with its own
   UTC offset. Both now write ``YYYY-MM-DD HH:MM`` in the active time zone through ``views.format_datetime()``.
