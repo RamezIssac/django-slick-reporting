@@ -31,6 +31,13 @@
             add_footer = false;
         }
 
+        let colFormatMap = {};
+        for (let i = 0; i < cols.length; i++) {
+            if (cols[i].number_format) {
+                colFormatMap[cols[i].name] = cols[i].number_format;
+            }
+        }
+
         for (let i = 0; i < cols.length; i++) {
             let col_name = cols[i].name;
             $headerRow.append($('<th>').attr('data-id', col_name).text(cols_names[i]));
@@ -40,9 +47,14 @@
             if (!stop_colspan_detection) {
                 footer_colspan += 1;
             } else {
-                let column_total = totals_container[col_name]
+                let column_total = totals_container[col_name];
                 if (!(column_total || column_total === 0)) {
-                    column_total = ''
+                    column_total = '';
+                } else {
+                    let fmt = colFormatMap[col_name] || $.slick_reporting.defaults.number_format;
+                    if (fmt) {
+                        column_total = $.slick_reporting.formatNumber(column_total, fmt);
+                    }
                 }
                 $footerCells.push($('<th>').attr('data-id', col_name).text(column_total));
             }
@@ -101,6 +113,20 @@
                 // DataTables writes cells as HTML; render.text() escapes them. The title comes from the escaped <th>.
                 'render': $.fn.dataTable.render.text()
             };
+
+            if (server_data['type'] === 'number') {
+                let fmt = server_data['number_format'] || $.slick_reporting.defaults.number_format;
+                if (fmt) {
+                    col_data['render'] = function (cellData, type) {
+                        if (type === 'display' && cellData !== null && cellData !== undefined && cellData !== ''
+                            && !isNaN(parseFloat(cellData))) {
+                            return $.slick_reporting.formatNumber(cellData, fmt);
+                        }
+                        return $.fn.dataTable.render.text().display(cellData);
+                    };
+                }
+            }
+
             columns.push(col_data);
 
         }

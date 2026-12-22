@@ -30,6 +30,84 @@ All notable changes to this project will be documented in this file.
   ``("balance", {"is_running_balance": True})``: the footer shows the last row's value. ``get_columns_data()``
   sends ``is_running_balance`` to the front end.
 
+
+- **Run reports without a page**: `ReportViewBase.run(request, params)` binds the report form from JSON
+  params (defaults computed at call time), rejects unknown params and returns the full response, or raises
+  `ValidationError` with the form errors. Views declare GET params read outside the form in `extra_params`.
+- **Compact output**: `slick_reporting.helpers.compact_response(full_response, max_rows=None)` returns
+  columns (name, label, normalized type), positional rows, server-side totals over all rows, `row_count`,
+  `truncated` and `date_window`, with Decimal-safe strings and `null` for empty cells.
+- **Declared total columns**: a report's `total_columns` (e.g. `["value"]` on a list report) names the columns
+  totaled over all rows, in `compact_response()` totals and the datatable footer, on top of the summable
+  computation fields. An unknown name raises `ImproperlyConfigured`.
+- **Row limit in the database for list reports**: `run(request, params, max_rows=n)` builds at most `n` rows of
+  a list report and counts and totals all rows in the database; `compact_response()` reports that `row_count`
+  and those totals. The report builds every row when a totaled column is not a numeric database column or the
+  view overrides `filter_results` or `format_row`.
+- **Dynamic reports from a JSON spec**: `slick_reporting.dynamic_report.run_dynamic_report(spec, request,
+  allowed_models=None, excluded_models=DEFAULT_EXCLUDED_MODELS, base_querysets=None)` runs an aggregate, time
+  series, crosstab or list report from the keys of the LLM assistant config, after checking every model and
+  field path against the user's view permission, `allowed_models` (`None` means every model the user may view)
+  and `excluded_models` (default: the `auth` and `sessions` apps). A request with a user is required.
+  `base_querysets={Model: queryset}` scopes the report model's rows and every relation the spec traverses;
+  rows with an empty relation stay, and a reverse or many-to-many path into a scoped model is rejected.
+  `DYNAMIC_REPORT_SPEC_SCHEMA` documents the spec;
+  `describe_dynamic_report_models(request)` lists the usable models and fields. See the
+  "Running Reports Without a Page" topic.
+- **Time series column period**: each time series column in `get_columns_data()` and `compact_response()`
+  carries `period`, its first and last included day (`__total__TS20260201`, "Total January 2026", has
+  `{"start": "2026-01-01", "end": "2026-01-31"}`). Full-response names are unchanged; their `TS` suffix is the
+  period's exclusive end date.
+- **Compact column names**: `compact_response()` names a time series column after its period's first day
+  (`__total__TS20260201` reads `__total__2026_01_01`), in `columns` and `totals`; `helpers.public_column_name()`
+  gives that name. The full response, CSV, HTML and chart keys are unchanged.
+- **Unknown model hint**: an unknown `report_model` in a dynamic spec names the closest model the user may use
+  ("Unknown model 'cash.ClientPayment'; did you mean 'payment.ClientPayment'?").
+- **Min and Max of a date or text field in a dynamic spec**: the column returns the date or text and carries
+  its type (`date`, `datetime` or `text` in `compact_response()`); a cell without rows is empty. They raised
+  `unsupported operand type(s) for -: 'datetime.date' and 'int'`. On any other non-numeric field they are
+  refused by name ("Max needs a number, date or text field; 'client' is a ForeignKey.").
+- **Named errors in a dynamic spec**: an unknown filter lookup has code `unknown_lookup` and lists the allowed
+  lookups ("Unknown lookup 'like' in 'client__name__like'; use one of ..."); it read "'name' in
+  'client__name__like' is not a relation." A lookup its field does not take (`client__contains` on a relation,
+  `flag__year` on a text field) has code `invalid_lookup`. A relation value that matches no row, a `null` on a
+  lookup other than `exact`, an integer outside the column's range, a `crosstab_ids` value of the wrong type, a
+  `group_by` that is not a string and a time series running past the year 9999 each raise `ValidationError` on
+  their spec key. `year`, `month` and `day` filters take 2 to 9998, 1 to 12 and 1 to 31. `group_by` takes a
+  foreign key's column name (`client_id` groups as `client`).
+- **Datatable number formatting** — numeric columns in the datatable can now be displayed
+  with locale-aware thousands separators and configurable decimal places.
+  Raw values are kept in the JSON response so DataTables sorting and footer summation
+  are unaffected; formatting is display-only via a DataTables `render` callback.
+
+  **Global default** — add to Django settings:
+
+  ```python
+  SLICK_REPORTING_SETTINGS = {
+      "NUMBER_FORMAT": {
+          "decimal_places": 2,       # digits after the decimal point
+          "use_locale": True,        # use browser Intl.NumberFormat (recommended)
+          "thousands_separator": ",", # used only when use_locale=False
+      }
+  }
+  ```
+
+  **Per-field override** — passed to `ComputationField.create()` or set as a class
+  attribute on a `ComputationField` subclass. Only the specified keys override the
+  global; omitted keys are inherited:
+
+  ```python
+  # Integer quantity — no decimal places
+  QuantityField = ComputationField.create(Sum, "quantity", name="qty", number_format={"decimal_places": 0})
+
+  # Subclass approach
+  class RevenueField(ComputationField):
+      calculation_method = Sum
+      calculation_field = "value"
+      name = "revenue"
+      number_format = {"decimal_places": 2}
+  ```
+
 ### Changed
 
 - **Dependencies**: `pytz` is no longer installed (nothing imports it). The TOON prompt serializer's
@@ -107,6 +185,18 @@ All notable changes to this project will be documented in this file.
   status 200. An ``_export`` value with no callable ``export_<value>`` still renders the page, and
   ``?_export=actions`` no longer raises ``TypeError``.
 
+- A dynamic `group_by` report starts its rows with the group's label column when `columns` lacks it:
+  the `group_by` value, else the related model's `name`, else `group_label` (its `str()`). The rows had no
+  label.
+- A dynamic report crosstab without `crosstab_ids` pivots on every value of `crosstab_field` in the filtered
+  data, up to 50 (code `too_many_ids` above). It returned no crosstab columns. Crosstab column labels on a
+  relation read the related object's `str()` ("Sales Client 1"), not its id ("Sales client 1").
+- `ListReportView` applies the requested date range. It used the default window whatever dates the
+  form held, and `ListViewReportGenerator` dropped rows dated exactly on the start date.
+- Time-series and crosstab column metadata was missing the ``type`` key, which would
+  silently prevent number formatting from applying to those column types.
+
+
 ### Deprecated
 
 - **``ReportGenerator(show_empty_records=...)``** has had no effect and now emits a
@@ -119,6 +209,7 @@ All notable changes to this project will be documented in this file.
 
 
 ## [1.5.1] - 2026-11-18
+
 
 ### Fixed
 

@@ -2,19 +2,32 @@ import datetime
 import logging
 import warnings
 from dataclasses import dataclass
+from decimal import Decimal
 from inspect import isclass
 
+from dateutil.relativedelta import relativedelta
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
-from django.db.models import ForeignKey, Q
+from django.db.models import DecimalField, ForeignKey, Q, Sum
 from django.utils.translation import gettext as _
 
 from . import app_settings
 from .app_settings import SLICK_REPORTING_DEFAULT_CHARTS_ENGINE
 from .fields import ComputationField
-from .helpers import get_field_from_query_text
+from .helpers import get_field_from_query_text, normalize_column_type
 from .registry import field_registry
 
 logger = logging.getLogger(__name__)
+
+TIME_SERIES_DELTAS = {
+    "daily": datetime.timedelta(days=1),
+    "weekly": relativedelta(weeks=1),
+    "bi-weekly": relativedelta(weeks=2),
+    "monthly": relativedelta(months=1),
+    "quarterly": relativedelta(months=3),
+    "semiannually": relativedelta(months=6),
+    "annually": relativedelta(years=1),
+}
+"""The period length of each built-in time_series_pattern ("custom" reads time_series_custom_dates)."""
 
 
 @dataclass
@@ -154,6 +167,10 @@ class ReportGeneratorAPI:
     """
     swap_sign = False
 
+    total_columns = None
+    """Names of the columns to total over all rows, on top of the summable computation fields.
+    Use it for list report columns such as ``["value"]``; a total-column name that is not a report column raises."""
+
     crosstab_precomputed = False
     """If True, crosstab reads pre-computed values from the database instead of aggregating raw data.
     In this mode, crosstab_columns should be a list of DB column name strings (not ComputationField classes)."""
@@ -201,6 +218,7 @@ class ReportGenerator(ReportGeneratorAPI):
         start_date_field_name=None,
         end_date_field_name=None,
         table_name=None,
+        total_columns=None,
         date_filter=None,
     ):
         """
@@ -227,6 +245,7 @@ class ReportGenerator(ReportGeneratorAPI):
         :param doc_type_plus_list:
         :param doc_type_minus_list:
         :param limit_records:
+        :param total_columns: names of the columns to total over all rows
         """
         from .app_settings import (
             SLICK_REPORTING_DEFAULT_END_DATE,
@@ -347,8 +366,11 @@ class ReportGenerator(ReportGeneratorAPI):
                 stacklevel=2,
             )
 
+        self.total_columns = list(total_columns or self.total_columns or [])
+
         # Preparing actions
         self._parse()
+        self._check_total_columns()
 
         self.main_queryset = self.prepare_queryset(main_queryset)
         self._prepare_report_dependencies()
@@ -662,8 +684,10 @@ class ReportGenerator(ReportGeneratorAPI):
         """Call a column method defined on the container class (typically the view)."""
         return method(obj, row)
 
-    def get_report_data(self):
+    def get_report_data(self, max_rows=None):
         main_queryset = self.main_queryset[: self.limit_records] if self.limit_records else self.main_queryset
+        if max_rows is not None:
+            main_queryset = main_queryset[:max_rows]
 
         all_columns = (
             ("normal", self._parsed_columns),
@@ -857,6 +881,12 @@ class ReportGenerator(ReportGeneratorAPI):
         self._crosstab_parsed_columns = self.get_crosstab_parsed_columns()
         self._time_series_parsed_columns = self.get_time_series_parsed_columns()
 
+    def _check_total_columns(self):
+        parsed = self._parsed_columns + self._time_series_parsed_columns + (self._crosstab_parsed_columns or [])
+        unknown = set(self.total_columns) - {col["name"] for col in parsed}
+        if unknown:
+            raise ImproperlyConfigured(f"total_columns {sorted(unknown)} are not columns of {self}")
+
     def get_database_columns(self):
         return [col["name"] for col in self.parsed_columns if "source" in col and col["source"] == "database"]
 
@@ -913,6 +943,7 @@ class ReportGenerator(ReportGeneratorAPI):
                         "end_date": dt[1],
                         "source": "magic_field" if magic_field_class else "",
                         "is_summable": magic_field_class.is_summable,
+                        "type": magic_field_class.type,
                     }
                 )
 
@@ -948,22 +979,12 @@ class ReportGenerator(ReportGeneratorAPI):
 
     def _get_time_series_dates(self, series=None, start_date=None, end_date=None):
         """Return the ``(start, exclusive end)`` periods of the ``series`` pattern over the report window."""
-        from dateutil.relativedelta import relativedelta
-
         series = series or self.time_series_pattern
         if not series:
             return []
         if series == "custom":
             return self.get_custom_time_series_dates()
-        time_delta = {
-            "daily": datetime.timedelta(days=1),
-            "weekly": relativedelta(weeks=1),
-            "bi-weekly": relativedelta(weeks=2),
-            "monthly": relativedelta(months=1),
-            "quarterly": relativedelta(months=3),
-            "semiannually": relativedelta(months=6),
-            "annually": relativedelta(years=1),
-        }.get(series)
+        time_delta = TIME_SERIES_DELTAS.get(series)
         if time_delta is None:
             raise NotImplementedError(f'"{series}" is not implemented for time_series_pattern')
 
@@ -1022,6 +1043,7 @@ class ReportGenerator(ReportGeneratorAPI):
                     "is_remainder": counter == ids_length if self.crosstab_compute_remainder else False,
                     "source": "magic_field" if magic_field_class else "",
                     "is_summable": magic_field_class.is_summable,
+                    "type": magic_field_class.type,
                     "computation_flag": "crosstab",  # a flag, todo find a better way probably
                 }
                 crosstab_column["queryset_filters"] = self._construct_crosstab_filter(crosstab_column, queryset_filters)
@@ -1068,6 +1090,14 @@ class ReportGenerator(ReportGeneratorAPI):
         if isinstance(value, datetime.datetime):
             return value.date()
         return value
+
+    @staticmethod
+    def _last_day_of_period(end):
+        """The last day a time series period covers: its ``end_date`` bound is exclusive. A period whose last
+        second is a midnight, the boundary second of an inclusive end, ends the day before."""
+        if isinstance(end, datetime.datetime):
+            return (end - datetime.timedelta(seconds=1, microseconds=1)).date()
+        return end - datetime.timedelta(days=1)
 
     def get_date_window(self):
         """
@@ -1116,6 +1146,7 @@ class ReportGenerator(ReportGeneratorAPI):
             "crosstab_column_names": [x["name"] for x in crosstab_columns],
             "crosstab_column_verbose_names": [x["verbose_name"] for x in crosstab_columns],
             "date_window": self.get_date_window(),
+            "total_columns": list(self.total_columns),
         }
         return metadata
 
@@ -1125,21 +1156,32 @@ class ReportGenerator(ReportGeneratorAPI):
         :param columns:
         :return:
         """
+        from .app_settings import SLICK_REPORTING_SETTINGS
+
         columns = self.get_list_display_columns()
+        global_number_format = SLICK_REPORTING_SETTINGS.get("NUMBER_FORMAT", {})
         data = []
 
         for col in columns:
-            data.append(
-                {
-                    "name": col["name"],
-                    "computation_field": col.get("original_name", ""),
-                    "verbose_name": col["verbose_name"],
-                    "visible": col.get("visible", True),
-                    "type": col.get("type", "text"),
-                    "is_summable": col.get("is_summable", ""),
-                    "is_running_balance": col.get("is_running_balance", False),
+            col_type = col.get("type", "text")
+            entry = {
+                "name": col["name"],
+                "computation_field": col.get("original_name", ""),
+                "verbose_name": col["verbose_name"],
+                "visible": col.get("visible", True),
+                "type": col_type,
+                "is_summable": True if col["name"] in self.total_columns else col.get("is_summable", ""),
+                "is_running_balance": col.get("is_running_balance", False),
+            }
+            if "start_date" in col:
+                entry["period"] = {
+                    "start": self._date_window_point(col["start_date"]),
+                    "end": self._last_day_of_period(col["end_date"]),
                 }
-            )
+            if col_type == "number":
+                field_fmt = getattr(col.get("ref"), "number_format", None) or {}
+                entry["number_format"] = {**global_number_format, **field_fmt}
+            data.append(entry)
         return data
 
     @staticmethod
@@ -1211,7 +1253,11 @@ class ReportGenerator(ReportGeneratorAPI):
         """
         Ensure the sane settings are passed to the front end. ?
         """
-        chart_engine = chart_engine or SLICK_REPORTING_DEFAULT_CHARTS_ENGINE
+        chart_engine = (
+            chart_engine
+            or app_settings.SLICK_REPORTING_SETTINGS.get("DEFAULT_CHARTS_ENGINE")
+            or SLICK_REPORTING_DEFAULT_CHARTS_ENGINE
+        )
         output = []
         chart_settings = chart_settings or []
         report_title = default_chart_title or ""
@@ -1243,6 +1289,31 @@ class ListViewReportGenerator(ReportGenerator):
         queryset = self._filter_queryset(queryset)
         # a list of method columns only gets model instances
         return queryset.values(*fields) if fields else queryset
+
+    def get_database_totals(self):
+        """Return ``{"row_count": n, "totals": {name: value}}`` counted and summed in the database over all rows,
+        or ``None`` when a totaled column is not a numeric database column."""
+        totaled = [
+            col
+            for col in self.parsed_columns
+            if col["name"] in self.total_columns
+            or (normalize_column_type(col.get("type")) == "number" and col.get("is_summable") is True)
+        ]
+        database_columns = set(self.get_database_columns())
+        if any(
+            col["name"] not in database_columns or normalize_column_type(col.get("type")) != "number" for col in totaled
+        ):
+            return None
+        queryset = self.main_queryset[: self.limit_records] if self.limit_records else self.main_queryset
+        sums = queryset.aggregate(**{f"total_{index}": Sum(col["name"]) for index, col in enumerate(totaled)})
+        totals = {}
+        for index, col in enumerate(totaled):
+            total = sums[f"total_{index}"] or 0
+            if total and isinstance(col["ref"], DecimalField):
+                # SQLite drops the scale of a decimal sum; keep the one a Python sum of the values has.
+                total = Decimal(total).quantize(Decimal(1).scaleb(-col["ref"].decimal_places))
+            totals[col["name"]] = total
+        return {"row_count": queryset.count(), "totals": totals}
 
     def _is_computed_column(self, col_data):
         """A list row is a record: without a group by, columns are computed only in a time series report."""

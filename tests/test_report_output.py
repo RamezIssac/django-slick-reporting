@@ -112,6 +112,7 @@ function element() {
     return el;
 }
 global.window = global;
+global.location = {search: ""};
 global.document = {getElementById: () => ({textContent: settingsJson})};
 global.jQuery = global.$ = element;
 $.extend = (target, ...sources) => {
