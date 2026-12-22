@@ -6,9 +6,12 @@ import unittest
 from zoneinfo import ZoneInfo
 
 from django.contrib.staticfiles import finders
+from django.core.serializers.json import DjangoJSONEncoder
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
+from django.utils import translation
 
 from slick_reporting.generator import ReportGenerator
+from slick_reporting.templatetags.slick_reporting_tags import get_slick_reporting_settings
 from slick_reporting.views import ExportToCSV, ReportView, format_datetime
 
 from .models import SimpleSales
@@ -122,6 +125,39 @@ console.log(JSON.stringify(log));
 """
 
 
+NODE_TOTAL_LABEL_SCRIPT = """
+const [settingsJson, jsLabel, ...scripts] = process.argv.slice(1);
+const readyCallbacks = [];
+function element() {
+    const el = {kids: [], label: '', ready: (fn) => readyCallbacks.push(fn), DataTable: () => el};
+    for (const name of ['addClass', 'appendTo', 'attr', 'css', 'not', 'each', 'on', 'find']) el[name] = () => el;
+    el.append = (...items) => { el.kids.push(...items.flat()); return el; };
+    el.text = (label) => { el.label = label; return el; };
+    el.prop = () => el;
+    el.html = (table) => { el.table = table; return el; };
+    return el;
+}
+global.window = global;
+global.location = {search: ""};
+global.document = {getElementById: () => ({textContent: settingsJson})};
+global.jQuery = global.$ = element;
+$.extend = (target, ...sources) => {
+    sources.forEach((s) => Object.entries(s || {}).forEach(([k, v]) => { if (v !== undefined) target[k] = v; }));
+    return target;
+};
+$.fn = {dataTable: {render: {text: () => null}, FixedHeader: function () {}}};
+scripts.forEach((script) => require(script));
+if (jsLabel) $.slick_reporting.datatable.defaults.messages.total = jsLabel;
+readyCallbacks.forEach((fn) => fn());
+const container = element();
+const data = {columns: [{name: 'client', verbose_name: 'Client'}, {name: 'value', is_summable: true}],
+              data: {client: ['a', 'b'], value: [1, 2]}};
+$.slick_reporting.datatable.buildAdnInitializeDatatable(data, container, {});
+const tfoot = container.table.kids[1];
+console.log(tfoot.kids[0].kids[0].label);
+"""
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class TestTableScrollScript(SimpleTestCase):
     """A wide report table scrolls inside its own box in ``slick_reporting.datatable.js``, not the whole page."""
@@ -143,3 +179,39 @@ class TestTableScrollScript(SimpleTestCase):
         self.assertIn("table.parent addClass slick-reporting-table-scroll", log)
         self.assertIn("scrollBody.parent addClass slick-reporting-table-scroll", log)
         self.assertFalse([entry for entry in log if entry.startswith(("scrollXTable", "scrollXContainer css"))])
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class TestFooterTotalLabelScript(SimpleTestCase):
+    """The table footer label comes from the ``MESSAGES`` setting the page renders, in the active language."""
+
+    def render_footer_label(self, settings, js_label=""):
+        """Load the report scripts in media order with ``settings`` on the page; return the footer label text."""
+        scripts = [
+            finders.find(f"slick_reporting/{name}.js")
+            for name in ("slick_reporting", "slick_reporting.report_loader", "slick_reporting.datatable")
+        ]
+        settings_json = json.dumps(settings, cls=DjangoJSONEncoder)
+        return subprocess.run(
+            ["node", "-e", NODE_TOTAL_LABEL_SCRIPT, settings_json, js_label, *scripts],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    def test_translated_total(self):
+        """Under Arabic, the default ``MESSAGES["total"]`` label reaches the footer."""
+        with translation.override("ar"):
+            settings = get_slick_reporting_settings()
+            self.assertEqual(self.render_footer_label(settings), "الإجمالي")
+
+    def test_total_label_key(self):
+        """A ``MESSAGES`` dict that sets the ``TOTAL_LABEL`` key keeps it; with neither key the footer reads Total."""
+        messages = {"total": "Total", "TOTAL_LABEL": "Sum"}
+        self.assertEqual(self.render_footer_label({"CHARTS": {}, "MESSAGES": messages}), "Sum")
+        self.assertEqual(self.render_footer_label({"CHARTS": {}, "MESSAGES": {}}), "Total")
+
+    def test_datatable_option_wins(self):
+        """A label set in JS on ``$.slick_reporting.datatable.defaults.messages.total`` overrides the setting."""
+        settings = {"CHARTS": {}, "MESSAGES": {"total": "Sum"}}
+        self.assertEqual(self.render_footer_label(settings, js_label="Grand total"), "Grand total")

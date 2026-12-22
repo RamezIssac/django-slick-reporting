@@ -124,7 +124,10 @@
             chartSettings[key] = settings.CHARTS[key].entryPoint;
         })
         $.slick_reporting.report_loader.chart_engines = chartSettings;
-        $.slick_reporting.defaults.total_label = settings["MESSAGES"]["TOTAL_LABEL"];
+        let messages = settings["MESSAGES"];
+        // TOTAL_LABEL is the key this line read before ``total``; settings that set it keep their label.
+        let totalLabel = messages.TOTAL_LABEL || messages.total;
+        if (totalLabel) $.slick_reporting.defaults.total_label = totalLabel;
         $.slick_reporting.defaults.number_format = settings["NUMBER_FORMAT"] || null;
 
         let datatableLanguage = settings["DATATABLE_LANGUAGE"];

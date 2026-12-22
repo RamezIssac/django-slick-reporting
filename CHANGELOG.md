@@ -131,8 +131,14 @@ All notable changes to this project will be documented in this file.
 - **A wide report table scrolls inside its card, the page does not scroll sideways.** On a dashboard or a report page
   a table wider than its card pushed past the card and the whole page scrolled (164 px on a 1440 px dashboard).
   ``slick_reporting.datatable.js`` now puts the table in a scroll box on screen, for every theme and in right-to-left
-  pages; a printed report lays the table out as before. With DataTables' own ``scrollX`` or ``scrollY`` its scroll box
-  is used, and in a CSS grid or an auto ``.col`` column that box no longer widens the card.
+  pages. A printed report keeps the same columns, and a table narrower than the page fills its width. With DataTables'
+  own ``scrollX`` or ``scrollY`` its scroll box is used, and in a CSS grid or an auto ``.col`` column that box no
+  longer widens the card.
+- **The table's total row shows the translated "Total" label.** The front end read ``MESSAGES["TOTAL_LABEL"]``
+  while the setting key is ``total``, and the datatable copied its label before the settings loaded. The footer read
+  "Total" in every language. It now shows ``MESSAGES["total"]`` in the active language. A ``MESSAGES`` dict that
+  sets ``TOTAL_LABEL`` keeps that label, and ``$.slick_reporting.datatable.defaults.messages.total`` set in JS still
+  wins.
 - **Report dates show in the active time zone on screen and in CSV.** The JSON response formatted an aware
   datetime in UTC (a midnight row in Cairo read "22:00" of the day before), and the CSV wrote each value with its own
   UTC offset. Both now write ``YYYY-MM-DD HH:MM`` in the active time zone through ``views.format_datetime()``.

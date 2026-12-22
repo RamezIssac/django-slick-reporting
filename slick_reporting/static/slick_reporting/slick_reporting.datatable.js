@@ -8,8 +8,8 @@
 (function ($) {
     let _cache = {};
     let _instances = {}
-    // Screen only, a printed report lays the table out as before. The minmax(0, 1fr) column keeps the table
-    // out of the card's minimum width.
+    // Screen only: a printed table is not in a scroll box. The minmax(0, 1fr) column keeps the table out of
+    // the card's minimum width.
     $('<style>').text('@media screen { .slick-reporting-table-scroll { display: grid; ' +
         'grid-template-columns: minmax(0, 1fr); overflow-x: auto; } }').appendTo('head');
 
@@ -96,7 +96,7 @@
 
         datatable_container.html(constructTable(
             $.slick_reporting.datatable.defaults.tableCssClass, data['columns'], column_names,
-            provide_total, opts.messages.total, total_fields, data.data));
+            provide_total, opts.messages.total || $.slick_reporting.defaults.total_label, total_fields, data.data));
         initializeReportDatatable(datatable_container.find('table'), data, opts);
 
         if (typeof (successFunction) === 'function') {
@@ -200,7 +200,7 @@ $.slick_reporting.datatable.defaults = {
     enableFixedHeader: false,
     fixedHeaderZindex: 2001,
     messages: {
-        total: $.slick_reporting.defaults.total_label,
+        total: null,  // null: $.slick_reporting.defaults.total_label, read when the table is built
     },
     tableCssClass: 'table table-xxs datatable-basic table-bordered table-striped table-hover ',
 
