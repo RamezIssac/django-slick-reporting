@@ -85,9 +85,9 @@ All notable changes to this project will be documented in this file.
   ```python
   SLICK_REPORTING_SETTINGS = {
       "NUMBER_FORMAT": {
-          "decimal_places": 2,       # digits after the decimal point
-          "use_locale": True,        # use browser Intl.NumberFormat (recommended)
-          "thousands_separator": ",", # used only when use_locale=False
+          "decimal_places": 2,  # digits after the decimal point
+          "use_locale": True,  # use browser Intl.NumberFormat (recommended)
+          "thousands_separator": ",",  # used only when use_locale=False
       }
   }
   ```
@@ -98,7 +98,9 @@ All notable changes to this project will be documented in this file.
 
   ```python
   # Integer quantity — no decimal places
-  QuantityField = ComputationField.create(Sum, "quantity", name="qty", number_format={"decimal_places": 0})
+  QuantityField = ComputationField.create(
+      Sum, "quantity", name="qty", number_format={"decimal_places": 0}
+  )
 
   # Subclass approach
   class RevenueField(ComputationField):
@@ -126,6 +128,12 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A wide report table scrolls inside its card, the page does not scroll sideways.** On a dashboard or a report page
+  a table wider than its card pushed past the card and the whole page scrolled (164 px on a 1440 px dashboard).
+  ``slick_reporting.datatable.js`` now puts the table in a scroll box on screen, for every theme and in right-to-left
+  pages. A printed report keeps the same columns, and a table narrower than the page fills its width. With DataTables'
+  own ``scrollX`` or ``scrollY`` its scroll box is used, and in a CSS grid or an auto ``.col`` column that box no
+  longer widens the card.
 - **The table's total row shows the translated "Total" label.** The front end read ``MESSAGES["TOTAL_LABEL"]``
   while the setting key is ``total``, and the datatable copied its label before the settings loaded. The footer read
   "Total" in every language. It now shows ``MESSAGES["total"]`` in the active language. A ``MESSAGES`` dict that

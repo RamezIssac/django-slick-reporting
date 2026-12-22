@@ -99,12 +99,38 @@ class TestFooterTotalsScript(SimpleTestCase):
         self.assertEqual(result["objects"], {"v": 1005})
 
 
+# A recording jQuery stub: each call on a wrapped node logs "<node> <method> <text args>".
+NODE_TABLE_SCROLL_SCRIPT = """
+const log = [];
+let dtOptions;
+const chain = (label) => new Proxy({}, {get: (_, key) => key === 'label' ? label : (...args) => {
+    if (key === 'DataTable') { dtOptions = args[0]; return {}; }
+    if (key === 'prop') return '';
+    log.push([label, key, ...args.filter(a => typeof a === 'string')].join(' '));
+    return chain(key === 'parent' ? label + '.parent' : label);
+}});
+global.jQuery = Object.assign(node => chain(typeof node === 'string' ? node : node.label),
+    {extend: Object.assign, fn: {dataTable: {render: {text: () => ({display: String})}}}});
+global.$ = jQuery;
+require(process.argv[1]);
+require(process.argv[2]);
+const data = {report_slug: 'r', columns: [{name: 'client', verbose_name: 'Client'}], data: {client: ['a', 'b']}};
+const datatable = jQuery.slick_reporting.datatable;
+datatable.buildAdnInitializeDatatable(data, chain('container'));
+dtOptions.initComplete({oScroll: {sX: '', sY: ''}, nTable: {label: 'table'}});
+datatable.buildAdnInitializeDatatable(data, chain('scrollXContainer'), {datatableOptions: {scrollX: true}});
+dtOptions.initComplete({oScroll: {sX: '100%', sY: ''}, nTable: {label: 'scrollXTable'},
+                        nScrollBody: {label: 'scrollBody'}});
+console.log(JSON.stringify(log));
+"""
+
+
 NODE_TOTAL_LABEL_SCRIPT = """
 const [settingsJson, jsLabel, ...scripts] = process.argv.slice(1);
 const readyCallbacks = [];
 function element() {
     const el = {kids: [], label: '', ready: (fn) => readyCallbacks.push(fn), DataTable: () => el};
-    for (const name of ['addClass', 'attr', 'css', 'not', 'each', 'on', 'find']) el[name] = () => el;
+    for (const name of ['addClass', 'appendTo', 'attr', 'css', 'not', 'each', 'on', 'find']) el[name] = () => el;
     el.append = (...items) => { el.kids.push(...items.flat()); return el; };
     el.text = (label) => { el.label = label; return el; };
     el.prop = () => el;
@@ -130,6 +156,29 @@ $.slick_reporting.datatable.buildAdnInitializeDatatable(data, container, {});
 const tfoot = container.table.kids[1];
 console.log(tfoot.kids[0].kids[0].label);
 """
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class TestTableScrollScript(SimpleTestCase):
+    """A wide report table scrolls inside its own box in ``slick_reporting.datatable.js``, not the whole page."""
+
+    def test_table_scroll_box(self):
+        """The table fills its box at 100% and the box scrolls on screen only; with scrollX, DataTables' box is used."""
+        scripts = [
+            finders.find(f"slick_reporting/{name}") for name in ("slick_reporting.js", "slick_reporting.datatable.js")
+        ]
+        output = subprocess.run(
+            ["node", "-e", NODE_TABLE_SCROLL_SCRIPT, *scripts], capture_output=True, text=True, check=True
+        ).stdout
+        log = json.loads(output)
+        style = next(entry for entry in log if entry.startswith("<style> text "))
+        self.assertTrue(style.startswith("<style> text @media screen {"))
+        self.assertIn("grid-template-columns: minmax(0, 1fr); overflow-x: auto;", style)
+        self.assertIn("container css width 100%", log)
+        self.assertIn("table wrap <div>", log)
+        self.assertIn("table.parent addClass slick-reporting-table-scroll", log)
+        self.assertIn("scrollBody.parent addClass slick-reporting-table-scroll", log)
+        self.assertFalse([entry for entry in log if entry.startswith(("scrollXTable", "scrollXContainer css"))])
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
