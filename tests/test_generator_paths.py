@@ -13,7 +13,7 @@ from slick_reporting.forms import report_form_factory
 from slick_reporting.generator import ListViewReportGenerator, ReportGenerator
 from slick_reporting.views import ReportView
 
-from .models import Client, Order, Product, SimpleSales, UserJoined
+from .models import Client, Order, Product, SimpleSales, SimpleSales2, UserJoined, VipClient, VipSale
 from .views import SimpleSalesListReport
 
 START = datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc)
@@ -423,3 +423,22 @@ class TestDefaultDatesFollowTheClock(TestCase):
         project_settings = override_settings(SLICK_REPORTING_SETTINGS={"DEFAULT_END_DATE_TIME": fixed})
         with project_settings, patch("slick_reporting.app_settings._get_naive_local_now", return_value=self.today):
             self.assertEqual(app_settings.SLICK_REPORTING_SETTINGS["DEFAULT_END_DATE_TIME"], fixed)
+
+
+class TestForeignKeyFilterField(TestCase):
+    """A foreign key filter accepts the value its own option carries."""
+
+    def test_key_to_a_multi_table_child_accepts_its_id(self):
+        """The key to a child model, whose primary key is a parent link, validates and filters by the child's id."""
+        vip = VipClient.objects.create(name="Vip", slug="vip", notes="")
+        form = report_form_factory(VipSale)(data={"client_id": [vip.pk]})
+        self.assertEqual(form.fields["client_id"].prepare_value(vip), vip.pk)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.get_filters(), (None, {"client_id__in": [vip.pk]}))
+
+    def test_key_with_a_to_field_accepts_that_field(self):
+        """The key with ``to_field="name"`` still takes the client's name."""
+        client = Client.objects.create(name="Named", slug="named", notes="")
+        form = report_form_factory(SimpleSales2)(data={"client_id": ["Named"]})
+        self.assertEqual(form.fields["client_id"].prepare_value(client), "Named")
+        self.assertTrue(form.is_valid(), form.errors)

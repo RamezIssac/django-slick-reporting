@@ -128,6 +128,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A filter on a foreign key to a multi-table child model accepts the chosen record.** The form field compared the
+  submitted id with the text of the parent record (the parent link ``client_ptr`` is a relation) and refused every choice with
+  "Select a valid choice". ``report_form_factory`` now sets ``to_field_name`` to the key's column.
 - **A wide report table scrolls inside its card, the page does not scroll sideways.** On a dashboard or a report page
   a table wider than its card pushed past the card and the whole page scrolled (164 px on a 1440 px dashboard).
   ``slick_reporting.datatable.js`` now puts the table in a scroll box on screen, for every theme and in right-to-left
