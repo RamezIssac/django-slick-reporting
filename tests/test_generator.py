@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
 
 from slick_reporting.fields import ComputationField
 from slick_reporting.generator import ReportGenerator, ListViewReportGenerator
-from slick_reporting.helpers import get_foreign_keys
+from slick_reporting.helpers import get_calculation_annotation, get_foreign_keys
 from slick_reporting.registry import field_registry
 from .models import OrderLine, ComplexSales
 from .models import SimpleSales, Client, Product, Contact, Agent
@@ -959,3 +959,15 @@ class CheckColumnsTest(SimpleTestCase):
     def test_unknown_column_raises(self):
         with self.assertRaisesMessage(FieldDoesNotExist, 'Field "not_here" not found'):
             self.check(["not_here"], group_by="client", container_class=self.Container)
+
+
+class GetCalculationAnnotationDeprecationTest(SimpleTestCase):
+    """``helpers.get_calculation_annotation`` keeps its 1.5.1 result and warns until its removal in 2.0."""
+
+    def test_warns_and_returns_the_default_alias(self):
+        """The call warns with the replacement and the removal version, and returns the aggregate's default alias."""
+        with self.assertWarnsRegex(DeprecationWarning, r"removed in 2\.0.*default_alias") as caught:
+            annotation = get_calculation_annotation("Value", Sum)
+        self.assertEqual(annotation, "value__sum")
+        self.assertEqual(annotation, Sum("value").default_alias)
+        self.assertEqual(caught.filename, __file__)

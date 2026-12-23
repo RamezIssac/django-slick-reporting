@@ -212,11 +212,13 @@ All notable changes to this project will be documented in this file.
 
 - **``ReportGenerator(show_empty_records=...)``** has had no effect and now emits a
   ``DeprecationWarning``. The argument will be removed in the next release.
+- **``slick_reporting.helpers.get_calculation_annotation()``** works as in 1.5.1 and emits a ``DeprecationWarning``.
+  It will be removed in 2.0. Use the aggregate's ``default_alias``: ``Sum("value").default_alias`` is
+  ``"value__sum"``.
 
 ### Removed
 
-- ``slick_reporting.helpers.get_calculation_annotation`` (unused) and the unused ``ReportGenerator``
-  attributes ``_prepared_results`` and ``existing_dependencies``.
+- The unused ``ReportGenerator`` attributes ``_prepared_results`` and ``existing_dependencies``.
 
 
 ## [1.5.1] - 2026-11-18
