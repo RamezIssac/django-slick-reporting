@@ -3,12 +3,13 @@ import json
 import shutil
 import subprocess
 import unittest
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 from django.contrib.staticfiles import finders
 from django.core.serializers.json import DjangoJSONEncoder
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
-from django.utils import translation
+from django.utils import timezone, translation
 
 from slick_reporting.generator import ReportGenerator
 from slick_reporting.templatetags.slick_reporting_tags import get_slick_reporting_settings
@@ -53,6 +54,40 @@ class TestReportDatesInLocalTime(SimpleTestCase):
         }
         rows = list(ExportToCSV(RequestFactory().get("/"), report_data, "statement").get_rows())
         self.assertEqual(rows, [("Date", "Value"), ["2026-12-01 00:00", None], ["2026-12-01 00:00", 2714]])
+
+    def test_format_datetime_in_given_zone(self):
+        """A zone passed in gives the same text as that zone made active, in winter and summer time."""
+        summer = datetime.datetime(2026, 7, 1, 9, 0, tzinfo=UTC)
+        self.assertEqual(format_datetime(summer), "2026-07-01 12:00")
+        self.assertEqual(format_datetime(summer, CAIRO), "2026-07-01 12:00")
+        self.assertEqual(format_datetime(SHIFT_UTC, ZoneInfo("Europe/Berlin")), "2026-11-30 23:00")
+        naive = datetime.datetime(2026, 11, 30, 22, 0)  # noqa: DTZ001
+        self.assertEqual(format_datetime(naive, CAIRO), "2026-11-30 22:00")
+        self.assertIsNone(format_datetime(None, CAIRO))
+
+    def _report_data(self):
+        """A dated column of three values and a value column."""
+        return {
+            "columns": [{"name": "date", "verbose_name": "Date"}, {"name": "value", "verbose_name": "Value"}],
+            "data": {"date": [SHIFT_CAIRO, SHIFT_UTC, SHIFT_UTC], "value": [1, 2, 3]},
+        }
+
+    def test_zone_resolved_once_per_response(self):
+        """The JSON response and the CSV each look up the active time zone once, whatever the number of date cells."""
+        with mock.patch("django.utils.timezone.get_current_timezone", wraps=timezone.get_current_timezone) as lookup:
+            ReportView().serialize_to_json(self._report_data())
+            self.assertEqual(lookup.call_count, 1)
+            list(ExportToCSV(RequestFactory().get("/"), self._report_data(), "statement").get_rows())
+            self.assertEqual(lookup.call_count, 2)
+
+    def test_zone_activated_by_the_request(self):
+        """A zone the request activates is the one the JSON response and the CSV write."""
+        with timezone.override("Europe/Berlin"):
+            self.assertEqual(format_datetime(SHIFT_UTC), "2026-11-30 23:00")
+            payload = json.loads(ReportView().serialize_to_json(self._report_data()))
+            rows = list(ExportToCSV(RequestFactory().get("/"), self._report_data(), "statement").get_rows())
+        self.assertEqual(payload["data"]["date"], ["2026-11-30 23:00"] * 3)
+        self.assertEqual([row[0] for row in rows[1:]], ["2026-11-30 23:00"] * 3)
 
 
 class TestRunningBalanceColumnOption(TestCase):

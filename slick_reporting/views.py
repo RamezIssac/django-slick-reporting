@@ -61,12 +61,13 @@ def _set_query_value(query, key, value):
         query[key] = _query_value(value)
 
 
-def format_datetime(value):
-    """Return a datetime as "YYYY-MM-DD HH:MM" in the active time zone; other values pass through unchanged."""
+def format_datetime(value, tz=None):
+    """Return a datetime as "YYYY-MM-DD HH:MM" in `tz`, by default the active time zone; other values pass through.
+    A caller formatting many values resolves the zone once and passes it as `tz`."""
     if not isinstance(value, datetime.datetime):
         return value
     if timezone.is_aware(value):
-        value = timezone.localtime(value)
+        value = value.astimezone(timezone.get_current_timezone() if tz is None else tz)
     return value.strftime("%Y-%m-%d %H:%M")
 
 
@@ -87,8 +88,9 @@ class ExportToCSV:
     def get_rows(self):
         columns, verbose_names = self.get_columns()
         yield verbose_names
+        tz = timezone.get_current_timezone()
         for row in ReportGenerator.columns_to_rows(self.report_data["data"], columns):
-            yield [format_datetime(row[col_name]) for col_name in columns]
+            yield [format_datetime(row[col_name], tz) for col_name in columns]
 
     def get_columns(self, extra_context=None):
         return list(zip(*[(x["name"], x["verbose_name"]) for x in self.report_data["columns"]]))
@@ -312,10 +314,11 @@ class ReportViewBase(ReportGeneratorAPI, UserPassesTestMixin, FormView):
 
     def serialize_to_json(self, response_data):
         """Returns the JSON string for the compiled data object."""
+        tz = timezone.get_current_timezone()
 
         def date_handler(obj):
             if isinstance(obj, datetime.datetime):
-                return format_datetime(obj)
+                return format_datetime(obj, tz)
             elif hasattr(obj, "isoformat"):
                 return obj.isoformat()
             elif isinstance(obj, Promise):

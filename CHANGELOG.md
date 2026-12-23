@@ -144,7 +144,8 @@ All notable changes to this project will be documented in this file.
   wins.
 - **Report dates show in the active time zone on screen and in CSV.** The JSON response formatted an aware
   datetime in UTC (a midnight row in Cairo read "22:00" of the day before), and the CSV wrote each value with its own
-  UTC offset. Both now write ``YYYY-MM-DD HH:MM`` in the active time zone through ``views.format_datetime()``.
+  UTC offset. Both now write ``YYYY-MM-DD HH:MM`` in the active time zone through
+  ``views.format_datetime(value, tz=None)``. Each response looks up the active time zone once and passes it as ``tz``.
 - **The table's total row adds columns with empty cells.** A summable column holding ``None`` in any row totaled to
   ``NaN`` and showed a blank total (a debit/credit statement left both totals blank). Empty cells now count as 0.
 - **The form's default start and end dates follow the clock** (#101). They were computed once when
