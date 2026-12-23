@@ -74,6 +74,9 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+- **A filter on a foreign key to a multi-table child model accepts the chosen record.** The form field compared the
+  submitted id with the text of the parent record (the parent link ``client_ptr`` is a relation) and refused every choice with
+  "Select a valid choice". ``report_form_factory`` now sets ``to_field_name`` to the key's column.
 - A dynamic `group_by` report starts its rows with the group's label column when `columns` lacks it:
   the `group_by` value, else the related model's `name`, else `group_label` (its `str()`). The rows had no
   label.
