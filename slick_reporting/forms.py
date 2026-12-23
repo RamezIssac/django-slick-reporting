@@ -307,6 +307,8 @@ def report_form_factory(
         if name in required:
             field_attrs["required"] = True
         field_attrs["initial"] = initial.get(name, "")
+        # The column the option carries: a key to a multi-table child targets the parent link, a relation.
+        field_attrs.setdefault("to_field_name", f_field.target_field.attname)
         fields[name] = f_field.formfield(**field_attrs)
 
     if crosstab_model:

@@ -108,6 +108,20 @@ class SimpleSales(models.Model):
         ordering = ["-created_at"]
 
 
+class VipClient(Client):
+    """A multi-table child of Client: its primary key is the parent link ``client_ptr``."""
+
+    level = models.PositiveSmallIntegerField(default=1)
+
+
+class VipSale(models.Model):
+    """A sale whose foreign key points at the child model ``VipClient``."""
+
+    doc_date = models.DateTimeField(_("date"), db_index=True)
+    client = models.ForeignKey(VipClient, on_delete=models.CASCADE)
+    value = models.DecimalField(_("value"), max_digits=19, decimal_places=2, default=0)
+
+
 class SimpleSales2(models.Model):
     slug = models.SlugField()
     doc_date = models.DateTimeField(_("date"), db_index=True)
