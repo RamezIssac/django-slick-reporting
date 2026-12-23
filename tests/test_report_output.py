@@ -12,7 +12,7 @@ from django.utils import translation
 
 from slick_reporting.generator import ReportGenerator
 from slick_reporting.templatetags.slick_reporting_tags import get_slick_reporting_settings
-from slick_reporting.views import ExportToCSV, ReportView, format_datetime
+from slick_reporting.views import ExportToCSV, ExportToStreamingCSV, ReportView, format_datetime
 
 from .models import SimpleSales
 
@@ -215,3 +215,30 @@ class TestFooterTotalLabelScript(SimpleTestCase):
         """A label set in JS on ``$.slick_reporting.datatable.defaults.messages.total`` overrides the setting."""
         settings = {"CHARTS": {}, "MESSAGES": {"total": "Sum"}}
         self.assertEqual(self.render_footer_label(settings, js_label="Grand total"), "Grand total")
+
+
+class TestCsvFileName(SimpleTestCase):
+    """Both CSV exports name the file after the report title in a Content-Disposition header browsers can read."""
+
+    report_data = {"columns": [{"name": "value", "verbose_name": "Value"}], "data": {"value": [1]}}
+    headers = [
+        (
+            "تقرير المبيعات",
+            "attachment; filename*=utf-8''%D8%AA%D9%82%D8%B1%D9%8A%D8%B1%20"
+            "%D8%A7%D9%84%D9%85%D8%A8%D9%8A%D8%B9%D8%A7%D8%AA.csv",
+        ),
+        ("Umsätze Übersicht", "attachment; filename*=utf-8''Ums%C3%A4tze%20%C3%9Cbersicht.csv"),
+        ("Sales report", 'attachment; filename="Sales report.csv"'),
+        ('Sales "Q1"', 'attachment; filename="Sales \\"Q1\\".csv"'),
+        ("Sales; Q1", 'attachment; filename="Sales; Q1.csv"'),
+        ("Sales", 'attachment; filename="Sales.csv"'),
+        (translation.gettext_lazy("Sales"), 'attachment; filename="Sales.csv"'),
+    ]
+
+    def test_content_disposition(self):
+        """Non-ASCII titles go as RFC 6266 ``filename*``; ASCII titles are quoted with ``"`` escaped."""
+        for export_class in (ExportToCSV, ExportToStreamingCSV):
+            for title, header in self.headers:
+                with self.subTest(export_class=export_class.__name__, title=title):
+                    response = export_class(RequestFactory().get("/"), self.report_data, title).get_response()
+                    self.assertEqual(response["Content-Disposition"], header)
