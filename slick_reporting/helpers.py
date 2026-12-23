@@ -1,11 +1,28 @@
 import datetime
 import re
+import warnings
 from collections import OrderedDict
 from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.utils.encoding import force_str
+
+
+def get_calculation_annotation(calculation_field, calculation_method):
+    """
+    Returns the default django annotation
+    @param calculation_field: the field to calculate ex 'value'
+    @param calculation_method: the aggregation method ex: Sum
+    @return: the annotation ex value__sum
+    """
+    warnings.warn(
+        "slick_reporting.helpers.get_calculation_annotation() is deprecated and will be removed in 2.0. "
+        "Use the aggregate's default_alias: Sum('value').default_alias is 'value__sum'.",
+        DeprecationWarning,
+        stacklevel=2,  # pragma: no mutate, under mutmut levels 2 and 3 both land in its trampoline
+    )
+    return f"{calculation_field.lower()}__{calculation_method.name.lower()}"
 
 
 def get_foreign_keys(model):
