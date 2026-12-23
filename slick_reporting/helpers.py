@@ -20,7 +20,7 @@ def get_calculation_annotation(calculation_field, calculation_method):
         "slick_reporting.helpers.get_calculation_annotation() is deprecated and will be removed in 2.0. "
         "Use the aggregate's default_alias: Sum('value').default_alias is 'value__sum'.",
         DeprecationWarning,
-        stacklevel=2,
+        stacklevel=2,  # pragma: no mutate, under mutmut levels 2 and 3 both land in its trampoline
     )
     return f"{calculation_field.lower()}__{calculation_method.name.lower()}"
 

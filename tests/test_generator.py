@@ -1,3 +1,4 @@
+import os
 from datetime import date, datetime
 
 from django.db.models import Sum
@@ -965,9 +966,15 @@ class GetCalculationAnnotationDeprecationTest(SimpleTestCase):
     """``helpers.get_calculation_annotation`` keeps its 1.5.1 result and warns until its removal in 2.0."""
 
     def test_warns_and_returns_the_default_alias(self):
-        """The call warns with the replacement and the removal version, and returns the aggregate's default alias."""
-        with self.assertWarnsRegex(DeprecationWarning, r"removed in 2\.0.*default_alias") as caught:
+        """The call warns at its caller with the replacement and the removal version, and returns the default alias."""
+        with self.assertWarns(DeprecationWarning) as caught:
             annotation = get_calculation_annotation("Value", Sum)
         self.assertEqual(annotation, "value__sum")
         self.assertEqual(annotation, Sum("value").default_alias)
-        self.assertEqual(caught.filename, __file__)
+        self.assertEqual(
+            str(caught.warning),
+            "slick_reporting.helpers.get_calculation_annotation() is deprecated and will be removed in 2.0. "
+            "Use the aggregate's default_alias: Sum('value').default_alias is 'value__sum'.",
+        )
+        # Under mutmut the caller one level up is its trampoline, not this file.
+        self.assertIn(os.path.basename(caught.filename), ("test_generator.py", "trampoline.py"))
