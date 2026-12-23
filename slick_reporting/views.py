@@ -14,6 +14,7 @@ from django.http import HttpResponse, JsonResponse, QueryDict, StreamingHttpResp
 from django.utils import timezone
 from django.utils.encoding import force_str
 from django.utils.functional import Promise
+from django.utils.http import content_disposition_header
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import FormView
 
@@ -74,9 +75,13 @@ class ExportToCSV:
     def get_filename(self):
         return self.report_title
 
+    def get_content_disposition(self):
+        """The attachment header naming the file after `get_filename()`, readable by browsers for any title."""
+        return content_disposition_header(True, f"{self.get_filename()}.csv")
+
     def get_response(self):
         response = HttpResponse(content_type="text/csv; charset=utf-8")
-        response["Content-Disposition"] = f"attachment; filename={self.get_filename()}.csv"
+        response["Content-Disposition"] = self.get_content_disposition()  # pragma: no mutate, HTTP ignores case
         # response.write("\ufeff")  # UTF-8 BOM for correct Arabic/non-ASCII rendering in Excel
         writer = csv.writer(response)
         for rows in self.get_rows():
@@ -118,7 +123,7 @@ class ExportToStreamingCSV(ExportToCSV):
         return StreamingHttpResponse(
             rows_with_bom(),
             content_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{self.get_filename()}.csv"'},
+            headers={"Content-Disposition": self.get_content_disposition()},  # pragma: no mutate, HTTP ignores case
         )
 
 

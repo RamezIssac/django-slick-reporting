@@ -112,6 +112,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **Django 4.2 or later is required** (``install_requires`` said ``django>=2.2``; the classifiers and CI already
+  start at 4.2). The CSV export uses ``django.utils.http.content_disposition_header()``, new in Django 4.2.
 - **Dependencies**: `pytz` is no longer installed (nothing imports it). The TOON prompt serializer's
   `toon-format==1.1.0` is now the `toon` extra: `pip install "django-slick-reporting[toon]"`.
 - **``ReportView`` passes ``start_date_field_name`` and ``end_date_field_name`` to the generator.** The form used them,
@@ -128,6 +130,11 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A CSV export saves under the report's title in the browser, in any language.** The title went into the
+  ``Content-Disposition`` header as it was: Django MIME-encoded a header holding an Arabic title and the browser saved
+  ``download.csv``, and ``ExportToCSV`` left the name unquoted (``Sales; Q1`` saved as ``Sales``). ``ExportToCSV`` and
+  ``ExportToStreamingCSV`` now build the header in ``ExportToCSV.get_content_disposition()`` with Django's
+  ``content_disposition_header()``: ``filename*=utf-8''...`` for a non-ASCII title, a quoted ``filename`` otherwise.
 - **A filter on a foreign key to a multi-table child model accepts the chosen record.** The form field compared the
   submitted id with the text of the parent record (the parent link ``client_ptr`` is a relation) and refused every choice with
   "Select a valid choice". ``report_form_factory`` now sets ``to_field_name`` to the key's column.
