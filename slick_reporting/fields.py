@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from typing import ClassVar
 from warnings import warn
 
@@ -155,17 +156,20 @@ class ComputationField:
             queryset = queryset.aggregate(annotation)
         return queryset
 
-    def init_preparation(self, q_filters=None, kwargs_filters=None, **kwargs):
+    def init_preparation(self, q_filters=None, kwargs_filters=None, _carried_requirements=None, **kwargs):
         """
         Called by the generator to prepare the calculation of this field + it's requirements
         :param q_filters:
         :param kwargs_filters:
+        :param _carried_requirements: the requirements `_carry_forward` prepared from the period before
         :param kwargs:
         :return:
         """
         kwargs_filters = kwargs_filters or {}
 
-        required_prepared_results = self._prepare_required_computations(q_filters, kwargs_filters.copy())
+        required_prepared_results = _carried_requirements or self._prepare_required_computations(
+            q_filters, kwargs_filters.copy()
+        )
         queryset = self.get_queryset()
         if self.group_by_custom_querysets:
             debit_results, credit_results = self.prepare_custom_group_by_queryset(q_filters, kwargs_filters, **kwargs)
@@ -242,6 +246,48 @@ class ComputationField:
             credit_results = self.apply_aggregation(queryset, group_by)
 
         return debit_results, credit_results
+
+    def _carry_forward(self, into):
+        """Return the `init_preparation` arguments of `into`, this field over the period that starts where this one
+        ends: each opening balance plus this period's movements. Empty when a hook or an attribute can change that sum.
+        """
+        hooks = ("init_preparation", "prepare", "apply_aggregation", "get_queryset")
+        same = ("calculation_field", "calculation_method", "plus_side_q", "minus_side_q", "group_by")
+        same += ("prevent_group_by", "base_q_filters", "base_kwargs_filters", "date_field", "queryset")
+        carried = {}
+        for name, required in (self._required_prepared_results or {}).items():
+            opening = required["instance"]
+            if (
+                self.calculation_method is not Sum
+                or self.group_by_custom_querysets
+                or opening._require_classes
+                or any(getattr(opening, attr) != getattr(self, attr) for attr in same)
+                or any(getattr(type(self), hook) is not getattr(ComputationField, hook) for hook in hooks)
+                or any(getattr(type(opening), hook) is not getattr(FirstBalanceField, hook) for hook in hooks)
+                or (query := self.get_queryset().query).distinct
+                or query.group_by
+            ):
+                return {}
+            following = copy.copy(opening)
+            following.queryset = into.queryset
+            following._cache = tuple(map(self._add_sums, opening._cache, self._cache))
+            carried[name] = {**required, "instance": following}
+        return {"_carried_requirements": carried} if carried else {}
+
+    def _add_sums(self, opening, movements):
+        """Add two prepared results of this field's Sum as the database would: None is a sum over no value."""
+        alias = Sum(self.calculation_field).default_alias
+
+        def add(row, other):
+            """Merge two rows of one group, adding their sums."""
+            a, b = row.get(alias), other.get(alias)
+            return {**other, **row, alias: b if a is None else a if b is None else a + b}
+
+        if opening is None:  # a side this field does not compute
+            return None
+        if self.prevent_group_by or not self.group_by:
+            return add(opening, movements)
+        return {key: add(opening.get(key, {}), movements.get(key, {})) for key in opening.keys() | movements.keys()}
 
     def get_queryset(self):
         queryset = self.queryset
