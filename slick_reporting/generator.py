@@ -1,3 +1,4 @@
+import contextlib
 import datetime
 import logging
 import warnings
@@ -543,6 +544,8 @@ class ReportGenerator(ReportGeneratorAPI):
             ("time_series", self._time_series_parsed_columns),
             ("crosstab", self._crosstab_parsed_columns),
         )
+        gte, lt = f"{self.start_date_field_name}__gte", f"{self.start_date_field_name}__lt"
+        closings = {}  # field class and crosstab id: its last instance and what its closing balance covers
         for window, window_cols in all_columns:
             for col_data in window_cols:
                 klass = col_data["ref"]
@@ -600,7 +603,17 @@ class ReportGenerator(ReportGeneratorAPI):
                     q_filters += crosstab_q
                     kwargs_filters.update(kw_filters)
 
-                report_class.init_preparation(q_filters, kwargs_filters)
+                # A period whose opening balance covers what the one before closed on carries that balance forward.
+                key = klass, str(col_data.get("id"))
+                previous, closing = closings.pop(key, (None, None))
+                start, end = kwargs_filters.get(gte), kwargs_filters.get(lt)
+                until_end = {lookup: value for lookup, value in kwargs_filters.items() if lookup != gte}
+                opening = q_filters, {**until_end, lt: start}, getattr(start, "fold", 0)
+                with contextlib.suppress(TypeError):  # a start and an end that do not compare close on nothing
+                    if start <= end:
+                        closings[key] = report_class, (q_filters, until_end, getattr(end, "fold", 0))
+                carry = previous._carry_forward(report_class) if closing == opening else {}
+                report_class.init_preparation(q_filters, kwargs_filters, **carry)
                 self.report_fields_classes[name] = report_class
 
     # @staticmethod

@@ -130,6 +130,15 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A balance in a time series reads the records before the report once.** Every period of a ``__balance__`` or
+  ``__balance_quantity__`` time series column read its opening balance from all records before its own start: a daily
+  balance over a year ran 365 of these queries per side. The first period still reads it; each later period adds the
+  movements of the period before. On 1,000,000 invented sales rows of 50 clients (PostgreSQL 17), a daily balance per
+  client over 2026 (365 periods) takes 0.8 s and 733 queries, down from 29.5 s and 1,461 queries, and the response is
+  the same byte for byte. A period that does not start where the one before ends, a filter per column, a ``distinct()``
+  or grouped queryset, and a field with its own ``prepare``, ``init_preparation``, ``apply_aggregation`` or
+  ``get_queryset`` read their own opening balance as before. The docs section "The balance in a time series" lists
+  every case.
 - **A CSV export saves under the report's title in the browser, in any language.** The title went into the
   ``Content-Disposition`` header as it was: Django MIME-encoded a header holding an Arabic title and the browser saved
   ``download.csv``, and ``ExportToCSV`` left the name unquoted (``Sales; Q1`` saved as ``Sales``). ``ExportToCSV`` and
