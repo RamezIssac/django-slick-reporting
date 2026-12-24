@@ -10,7 +10,8 @@ from .tests import BaseTestData, year
 
 class ReportQueryCountTest(BaseTestData, TestCase):
     """Pins the number of queries each report type runs: 1 for the group-by rows plus 1 grouped query per
-    computation field per column (time-series period, crosstab id or remainder), including required fields."""
+    computation field per column (time-series period, crosstab id or remainder), including required fields.
+    A time series reads the opening balance of its first period only and carries it to the next ones."""
 
     start_date = datetime.datetime(year, 1, 1)
     end_date = datetime.datetime(year, 4, 1)
@@ -22,8 +23,8 @@ class ReportQueryCountTest(BaseTestData, TestCase):
         self.assertEqual(len(data), 3)
 
     def test_time_series(self):
-        # 1 client rows + 3 months x 5 (__debit__, __credit__, __total__, __balance__ and its __fb__)
-        with self.assertNumQueries(16):
+        # 1 client rows + 3 months x 4 (__debit__, __credit__, __total__, __balance__) + __fb__ of the first month
+        with self.assertNumQueries(14):
             report = report_generators.ClientSalesMonthlySeries(start_date=self.start_date, end_date=self.end_date)
             data = report.get_report_data()
         self.assertEqual(len(data), 3)
@@ -40,8 +41,8 @@ class ReportQueryCountTest(BaseTestData, TestCase):
     # Patched here: resolving the real access function caches it (get_callable) and changes later view tests.
     @patch("slick_reporting.views.get_access_function", return_value=lambda view: True)
     def test_view_json(self, _):
-        # 1 client rows + 3 months x 3 (__total__, __balance__ and its __fb__)
-        with self.assertNumQueries(10) as queries:
+        # 1 client rows + 3 months x 2 (__total__, __balance__) + __fb__ of the first month
+        with self.assertNumQueries(8) as queries:
             response = self.client.get(
                 reverse("report1"),
                 data={"start_date": self.start_date.date(), "end_date": self.end_date.date()},
