@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-04-19 11:13+0200\n"
+"POT-Creation-Date: 2026-12-25 09:16-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,102 +17,246 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 "
 "&& n%100<=10 ? 3 : n%100>=11 && n%100<=99 ? 4 : 5;\n"
-#: app_settings.py:88
+
+#: app_settings.py:122
 msgid "Total"
 msgstr "الإجمالي"
 
-#: app_settings.py:89
+#: app_settings.py:123
 msgid "Export to CSV"
 msgstr "تصدير إلى CSV"
 
-#: fields.py:355
+#: app_settings.py:124 templates/slick_reporting/print_report_controls.html:4
+msgid "Print"
+msgstr "طباعة"
+
+#: app_settings.py:125
+msgid "Percent"
+msgstr "النسبة"
+
+#: app_settings.py:126
+msgid "Values"
+msgstr "القيم"
+
+#: app_settings.py:127
+msgid "No data to display"
+msgstr "لا توجد بيانات للعرض"
+
+#: app_settings.py:128
+msgid "Chart could not be loaded:"
+msgstr "تعذر تحميل الرسم البياني:"
+
+#: app_settings.py:129
+msgid "Menu"
+msgstr "القائمة"
+
+#: app_settings.py:130
+msgid "Download SVG"
+msgstr "تنزيل SVG"
+
+#: app_settings.py:131
+msgid "Download PNG"
+msgstr "تنزيل PNG"
+
+#: app_settings.py:132
+msgid "Download CSV"
+msgstr "تنزيل CSV"
+
+#: app_settings.py:133
+msgid "Zoom In"
+msgstr "تكبير"
+
+#: app_settings.py:134
+msgid "Zoom Out"
+msgstr "تصغير"
+
+#: app_settings.py:135
+msgid "Selection Zoom"
+msgstr "تكبير التحديد"
+
+#: app_settings.py:136
+msgid "Panning"
+msgstr "تحريك"
+
+#: app_settings.py:137
+msgid "Reset Zoom"
+msgstr "إعادة التكبير"
+
+#: app_settings.py:147
+msgid "Search:"
+msgstr "بحث:"
+
+#: app_settings.py:148
+msgid "Show _MENU_ entries"
+msgstr "عرض _MENU_ سجلات"
+
+#: app_settings.py:149
+msgid "Showing _START_ to _END_ of _TOTAL_ entries"
+msgstr "السجلات من _START_ إلى _END_ من أصل _TOTAL_"
+
+#: app_settings.py:150
+msgid "Showing 0 to 0 of 0 entries"
+msgstr "لا توجد سجلات"
+
+#: app_settings.py:151
+msgid "(filtered from _MAX_ total entries)"
+msgstr "(منتقاة من _MAX_ سجل)"
+
+#: app_settings.py:152
+msgid "No matching records found"
+msgstr "لا توجد سجلات مطابقة"
+
+#: app_settings.py:153
+msgid "No data available in table"
+msgstr "لا توجد بيانات في الجدول"
+
+#: app_settings.py:154
+msgid "Loading..."
+msgstr "جارٍ التحميل..."
+
+#: app_settings.py:155
+msgid "Processing..."
+msgstr "جارٍ المعالجة..."
+
+#: app_settings.py:156
+msgid "First"
+msgstr "الأول"
+
+#: app_settings.py:156
+msgid "Last"
+msgstr "الأخير"
+
+#: app_settings.py:156
+msgid "Next"
+msgstr "التالي"
+
+#: app_settings.py:156
+msgid "Previous"
+msgstr "السابق"
+
+#: fields.py:375
 msgid "The remainder"
 msgstr "المتبقي"
 
-#: fields.py:387
+#: fields.py:397
+msgid "Week"
+msgstr "أسبوع"
+
+#: fields.py:407
 msgid "opening balance"
 msgstr "الرصيد الافتتاحي"
 
-#: fields.py:418
+#: fields.py:440
 msgid "Sum of value"
 msgstr "مجموع القيمة"
 
-#: fields.py:427
+#: fields.py:448
 msgid "Closing Total"
 msgstr "الإجمالي الختامي"
 
-#: fields.py:443
+#: fields.py:464
 msgid "%"
 msgstr "%"
 
-#: fields.py:454
+#: fields.py:475
 msgid "Credit"
 msgstr "دائن"
 
-#: fields.py:467
+#: fields.py:488
 msgid "Debit"
 msgstr "مدين"
 
-#: fields.py:477
+#: fields.py:498
 msgid "Credit QTY"
 msgstr "الكمية الدائنة"
 
-#: fields.py:490
+#: fields.py:511
 msgid "Debit QTY"
 msgstr "الكمية المدينة"
 
-#: fields.py:500
+#: fields.py:521
 msgid "Total QTY"
 msgstr "إجمالي الكمية"
 
-#: fields.py:510
+#: fields.py:531
 msgid "Opening QTY"
 msgstr "الكمية الافتتاحية"
 
-#: fields.py:520
+#: fields.py:541
 msgid "Closing QTY"
 msgstr "الكمية الختامية"
 
-#: forms.py:12
+#: forms.py:13
 msgid "Monthly"
 msgstr "شهري"
 
-#: forms.py:13
+#: forms.py:14
 msgid "Weekly"
 msgstr "أسبوعي"
 
-#: forms.py:14
+#: forms.py:15
 msgid "Yearly"
 msgstr "سنوي"
 
-#: forms.py:15
+#: forms.py:16
 msgid "Daily"
 msgstr "يومي"
 
-#: forms.py:280
+#: forms.py:308
 msgid "From date"
 msgstr "من تاريخ"
 
-#: forms.py:287
+#: forms.py:315
 msgid "To  date"
 msgstr "إلى تاريخ"
 
-#: forms.py:300
+#: forms.py:328
 msgid "Period Pattern"
 msgstr "نمط الفترة"
 
-#: forms.py:321
+#: forms.py:351
 msgid "Display the crosstab remainder"
 msgstr "عرض متبقي الجدول المتقاطع"
 
-#: templates/slick_reporting/report.html:9
+#: generator.py:1112
+#, python-format
+msgid "From %(start)s to %(end)s"
+msgstr "من %(start)s إلى %(end)s"
+
+#: generator.py:1114
+#, python-format
+msgid "As of %(end)s"
+msgstr "حتى %(end)s"
+
+#: generator.py:1116
+#, python-format
+msgid "From %(start)s"
+msgstr "من %(start)s"
+
+#: generator.py:1118
+msgid "All time"
+msgstr "كل الفترات"
+
+#: templates/slick_reporting/report.html:14
+msgid "Results"
+msgstr "النتائج"
+
+#: templates/slick_reporting/report_form.html:4
 msgid "Filters"
 msgstr "المرشحات"
 
-#: templates/slick_reporting/report.html:15
+#: templates/slick_reporting/report_form.html:14
 msgid "Filter"
 msgstr "تصفية"
 
-#: templates/slick_reporting/report.html:31
-msgid "Results"
-msgstr "النتائج"
+#: templates/slick_reporting/report_form.html:17
+msgid "Copied!"
+msgstr "تم النسخ!"
+
+#: templates/slick_reporting/report_form.html:17
+msgid "Share"
+msgstr "مشاركة"
+
+#: views.py:531
+msgid "Unknown parameter."
+msgstr "معامل غير معروف."

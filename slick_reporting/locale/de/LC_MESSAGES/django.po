@@ -3,12 +3,11 @@
 # This file is distributed under the same license as the PACKAGE package.
 # FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
 #
-
 msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-04-19 11:28+0200\n"
+"POT-Creation-Date: 2026-12-25 09:16-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,102 +16,246 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
-#: app_settings.py:88
+
+#: app_settings.py:122
 msgid "Total"
 msgstr "Gesamt"
 
-#: app_settings.py:89
+#: app_settings.py:123
 msgid "Export to CSV"
 msgstr "Als CSV exportieren"
 
-#: fields.py:355
+#: app_settings.py:124 templates/slick_reporting/print_report_controls.html:4
+msgid "Print"
+msgstr "Drucken"
+
+#: app_settings.py:125
+msgid "Percent"
+msgstr "Prozent"
+
+#: app_settings.py:126
+msgid "Values"
+msgstr "Werte"
+
+#: app_settings.py:127
+msgid "No data to display"
+msgstr "Keine Daten vorhanden"
+
+#: app_settings.py:128
+msgid "Chart could not be loaded:"
+msgstr "Das Diagramm konnte nicht geladen werden:"
+
+#: app_settings.py:129
+msgid "Menu"
+msgstr "Menü"
+
+#: app_settings.py:130
+msgid "Download SVG"
+msgstr "SVG herunterladen"
+
+#: app_settings.py:131
+msgid "Download PNG"
+msgstr "PNG herunterladen"
+
+#: app_settings.py:132
+msgid "Download CSV"
+msgstr "CSV herunterladen"
+
+#: app_settings.py:133
+msgid "Zoom In"
+msgstr "Vergrößern"
+
+#: app_settings.py:134
+msgid "Zoom Out"
+msgstr "Verkleinern"
+
+#: app_settings.py:135
+msgid "Selection Zoom"
+msgstr "Auswahl vergrößern"
+
+#: app_settings.py:136
+msgid "Panning"
+msgstr "Verschieben"
+
+#: app_settings.py:137
+msgid "Reset Zoom"
+msgstr "Zoom zurücksetzen"
+
+#: app_settings.py:147
+msgid "Search:"
+msgstr "Suchen:"
+
+#: app_settings.py:148
+msgid "Show _MENU_ entries"
+msgstr "_MENU_ Einträge anzeigen"
+
+#: app_settings.py:149
+msgid "Showing _START_ to _END_ of _TOTAL_ entries"
+msgstr "_START_ bis _END_ von _TOTAL_ Einträgen"
+
+#: app_settings.py:150
+msgid "Showing 0 to 0 of 0 entries"
+msgstr "0 bis 0 von 0 Einträgen"
+
+#: app_settings.py:151
+msgid "(filtered from _MAX_ total entries)"
+msgstr "(gefiltert aus _MAX_ Einträgen)"
+
+#: app_settings.py:152
+msgid "No matching records found"
+msgstr "Keine passenden Einträge gefunden"
+
+#: app_settings.py:153
+msgid "No data available in table"
+msgstr "Keine Daten in der Tabelle vorhanden"
+
+#: app_settings.py:154
+msgid "Loading..."
+msgstr "Wird geladen..."
+
+#: app_settings.py:155
+msgid "Processing..."
+msgstr "Bitte warten..."
+
+#: app_settings.py:156
+msgid "First"
+msgstr "Erste"
+
+#: app_settings.py:156
+msgid "Last"
+msgstr "Letzte"
+
+#: app_settings.py:156
+msgid "Next"
+msgstr "Nächste"
+
+#: app_settings.py:156
+msgid "Previous"
+msgstr "Zurück"
+
+#: fields.py:375
 msgid "The remainder"
 msgstr "Der Rest"
 
-#: fields.py:387
+#: fields.py:397
+msgid "Week"
+msgstr "Woche"
+
+#: fields.py:407
 msgid "opening balance"
 msgstr "Eröffnungssaldo"
 
-#: fields.py:418
+#: fields.py:440
 msgid "Sum of value"
 msgstr "Wertsumme"
 
-#: fields.py:427
+#: fields.py:448
 msgid "Closing Total"
 msgstr "Abschlusssumme"
 
-#: fields.py:443
+#: fields.py:464
 msgid "%"
 msgstr "%"
 
-#: fields.py:454
+#: fields.py:475
 msgid "Credit"
 msgstr "Haben"
 
-#: fields.py:467
+#: fields.py:488
 msgid "Debit"
 msgstr "Soll"
 
-#: fields.py:477
+#: fields.py:498
 msgid "Credit QTY"
 msgstr "Haben-Menge"
 
-#: fields.py:490
+#: fields.py:511
 msgid "Debit QTY"
 msgstr "Soll-Menge"
 
-#: fields.py:500
+#: fields.py:521
 msgid "Total QTY"
 msgstr "Gesamtmenge"
 
-#: fields.py:510
+#: fields.py:531
 msgid "Opening QTY"
 msgstr "Eröffnungsmenge"
 
-#: fields.py:520
+#: fields.py:541
 msgid "Closing QTY"
 msgstr "Abschlussmenge"
 
-#: forms.py:12
+#: forms.py:13
 msgid "Monthly"
 msgstr "Monatlich"
 
-#: forms.py:13
+#: forms.py:14
 msgid "Weekly"
 msgstr "Wöchentlich"
 
-#: forms.py:14
+#: forms.py:15
 msgid "Yearly"
 msgstr "Jährlich"
 
-#: forms.py:15
+#: forms.py:16
 msgid "Daily"
 msgstr "Täglich"
 
-#: forms.py:280
+#: forms.py:308
 msgid "From date"
 msgstr "Von Datum"
 
-#: forms.py:287
+#: forms.py:315
 msgid "To  date"
 msgstr "Bis Datum"
 
-#: forms.py:300
+#: forms.py:328
 msgid "Period Pattern"
 msgstr "Periodenmuster"
 
-#: forms.py:321
+#: forms.py:351
 msgid "Display the crosstab remainder"
 msgstr "Kreuztabellen-Rest anzeigen"
 
-#: templates/slick_reporting/report.html:9
+#: generator.py:1112
+#, python-format
+msgid "From %(start)s to %(end)s"
+msgstr "Von %(start)s bis %(end)s"
+
+#: generator.py:1114
+#, python-format
+msgid "As of %(end)s"
+msgstr "Stand %(end)s"
+
+#: generator.py:1116
+#, python-format
+msgid "From %(start)s"
+msgstr "Ab %(start)s"
+
+#: generator.py:1118
+msgid "All time"
+msgstr "Gesamter Zeitraum"
+
+#: templates/slick_reporting/report.html:14
+msgid "Results"
+msgstr "Ergebnisse"
+
+#: templates/slick_reporting/report_form.html:4
 msgid "Filters"
 msgstr "Filter"
 
-#: templates/slick_reporting/report.html:15
+#: templates/slick_reporting/report_form.html:14
 msgid "Filter"
 msgstr "Filtern"
 
-#: templates/slick_reporting/report.html:31
-msgid "Results"
-msgstr "Ergebnisse"
+#: templates/slick_reporting/report_form.html:17
+msgid "Copied!"
+msgstr "Kopiert!"
+
+#: templates/slick_reporting/report_form.html:17
+msgid "Share"
+msgstr "Teilen"
+
+#: views.py:531
+msgid "Unknown parameter."
+msgstr "Unbekannter Parameter."

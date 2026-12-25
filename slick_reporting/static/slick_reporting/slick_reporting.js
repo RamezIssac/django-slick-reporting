@@ -199,7 +199,9 @@
         "get_xpath": get_xpath,
         "formatNumber": formatNumber,
         defaults: {
-            total_label: 'Total',
+            // the page's MESSAGES setting, read by report_loader.initialize()
+            messages: {},
+            total_label: '',
             number_format: null,
         }
 

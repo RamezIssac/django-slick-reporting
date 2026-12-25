@@ -79,8 +79,18 @@
         // ApexCharts options for one chart; bar is horizontal and column vertical, as in Highcharts.
         let extracted = extractSeries(response, chartOptions);
         let type = chartOptions.type === 'column' ? 'bar' : chartOptions.type;
+        let messages = $.slick_reporting.defaults.messages;
+        let toolbarWords = {
+            menu: messages.chart_menu, exportToSVG: messages.download_svg,
+            exportToPNG: messages.download_png, exportToCSV: messages.download_csv,
+            zoomIn: messages.zoom_in, zoomOut: messages.zoom_out, selectionZoom: messages.selection_zoom,
+            pan: messages.pan, reset: messages.reset_zoom,
+        };
         let options = {
-            chart: {type: type, height: 400, stacked: chartOptions.stacking === true},
+            chart: {
+                type: type, height: 400, stacked: chartOptions.stacking === true,
+                locales: [{name: 'slick', options: {toolbar: toolbarWords}}], defaultLocale: 'slick',
+            },
             title: {text: chartOptions.title},
             dataLabels: {enabled: type === 'pie'},
         };
