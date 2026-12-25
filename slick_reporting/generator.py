@@ -248,11 +248,6 @@ class ReportGenerator(ReportGeneratorAPI):
         :param limit_records:
         :param total_columns: names of the columns to total over all rows
         """
-        from .app_settings import (
-            SLICK_REPORTING_DEFAULT_END_DATE,
-            SLICK_REPORTING_DEFAULT_START_DATE,
-        )
-
         super().__init__()
 
         _table_name = table_name or self.table_name
@@ -275,15 +270,8 @@ class ReportGenerator(ReportGeneratorAPI):
 
         main_queryset = self.report_model.objects if self.queryset is None else self.queryset
 
-        self.start_date = start_date or datetime.datetime.combine(
-            SLICK_REPORTING_DEFAULT_START_DATE.date(),
-            SLICK_REPORTING_DEFAULT_START_DATE.time(),
-        )
-
-        self.end_date = end_date or datetime.datetime.combine(
-            SLICK_REPORTING_DEFAULT_END_DATE.date(),
-            SLICK_REPORTING_DEFAULT_END_DATE.time(),
-        )
+        self.start_date = app_settings.report_datetime(start_date or app_settings.get_start_date())
+        self.end_date = app_settings.report_datetime(end_date or app_settings.get_end_date())
         self.date_field = self.date_field or date_field
 
         self.start_date_field_name = self.start_date_field_name or start_date_field_name or self.date_field

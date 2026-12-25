@@ -241,10 +241,10 @@ class TestFooterTotalLabelScript(SimpleTestCase):
             self.assertEqual(self.render_footer_label(settings), "الإجمالي")
 
     def test_total_label_key(self):
-        """A ``MESSAGES`` dict that sets the ``TOTAL_LABEL`` key keeps it; with neither key the footer reads Total."""
+        """A ``MESSAGES`` dict that sets the ``TOTAL_LABEL`` key keeps it; the word lives in ``MESSAGES`` only."""
         messages = {"total": "Total", "TOTAL_LABEL": "Sum"}
         self.assertEqual(self.render_footer_label({"CHARTS": {}, "MESSAGES": messages}), "Sum")
-        self.assertEqual(self.render_footer_label({"CHARTS": {}, "MESSAGES": {}}), "Total")
+        self.assertEqual(self.render_footer_label({"CHARTS": {}, "MESSAGES": {}}), "")
 
     def test_datatable_option_wins(self):
         """A label set in JS on ``$.slick_reporting.datatable.defaults.messages.total`` overrides the setting."""

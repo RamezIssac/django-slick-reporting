@@ -2,13 +2,31 @@ import datetime
 
 from django.conf import settings
 from django.urls import get_callable
+from django.utils import timezone
 from django.utils.functional import lazy
 from django.utils.translation import gettext_lazy as _
 
 
 def _get_naive_local_now():
-    """Current local date and time as a naive datetime, matching the project's naive (USE_TZ=False) semantics."""
+    """Current wall-clock date and time as a naive datetime: in the current time zone under USE_TZ, the server's
+    local time without it."""
+    if settings.USE_TZ:
+        return timezone.localtime().replace(tzinfo=None)
     return datetime.datetime.now(tz=datetime.timezone.utc).astimezone().replace(tzinfo=None)
+
+
+def report_datetime(value):
+    """A report date as the database expects it: aware in the current time zone under USE_TZ, naive without it.
+    A callable is called and a lazy datetime becomes a plain one; a date or a string is returned as it is."""
+    value = value() if callable(value) else value
+    if getattr(value, "utcoffset", None) is None:
+        return value
+    value = value.replace()  # a plain datetime from a lazy one
+    if settings.USE_TZ and timezone.is_naive(value):
+        return timezone.make_aware(value)
+    if not settings.USE_TZ and timezone.is_aware(value):
+        return timezone.make_naive(value)
+    return value
 
 
 def get_first_of_this_year():
@@ -21,14 +39,24 @@ def get_end_of_this_year():
     return d.replace(year=d.year + 1, month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
+def _report_default(value):
+    """``report_datetime(value)``, an aware datetime moved into the current time zone."""
+    value = report_datetime(value)
+    if isinstance(value, datetime.datetime) and timezone.is_aware(value):
+        return timezone.localtime(value)
+    return value
+
+
 def get_start_date():
+    """The report start date when none is given: ``SLICK_REPORTING_DEFAULT_START_DATE``, else the first of this year."""
     start_date = getattr(settings, "SLICK_REPORTING_DEFAULT_START_DATE", False)
-    return start_date or get_first_of_this_year()
+    return _report_default(start_date or get_first_of_this_year())
 
 
 def get_end_date():
+    """The report end date when none is given: ``SLICK_REPORTING_DEFAULT_END_DATE``, else the end of today."""
     end_date = getattr(settings, "SLICK_REPORTING_DEFAULT_END_DATE", False)
-    return end_date or _get_naive_local_now().replace(hour=23, minute=59, second=59, microsecond=0)
+    return _report_default(end_date or _get_naive_local_now().replace(hour=23, minute=59, second=59, microsecond=0))
 
 
 SLICK_REPORTING_DEFAULT_START_DATE = lazy(get_start_date, datetime.datetime)()
@@ -89,10 +117,24 @@ SLICK_REPORTING_SETTINGS_DEFAULT = {
             "css": {"all": ("https://cdn.jsdelivr.net/npm/apexcharts@8/dist/apexcharts.min.css",)},
         },
     },
+    # Words the pages and the chart engines print; a project sets any key and keeps the others.
     "MESSAGES": {
         "total": _("Total"),
         "export_to_csv": _("Export to CSV"),
         "print_report": _("Print"),
+        "percent": _("Percent"),
+        "values": _("Values"),
+        "no_data": _("No data to display"),
+        "chart_error": _("Chart could not be loaded:"),
+        "chart_menu": _("Menu"),
+        "download_svg": _("Download SVG"),
+        "download_png": _("Download PNG"),
+        "download_csv": _("Download CSV"),
+        "zoom_in": _("Zoom In"),
+        "zoom_out": _("Zoom Out"),
+        "selection_zoom": _("Selection Zoom"),
+        "pan": _("Panning"),
+        "reset_zoom": _("Reset Zoom"),
     },
     "NUMBER_FORMAT": {
         "decimal_places": 2,
@@ -100,11 +142,19 @@ SLICK_REPORTING_SETTINGS_DEFAULT = {
         "thousands_separator": ",",
     },
     "REPORT_VIEW_ACCESS_FUNCTION": "slick_reporting.helpers.user_test_function",
-    # DataTables language strings. Keys/values are passed directly to DataTables' `language` option.
-    # See https://datatables.net/reference/option/language for available keys.
-    # Example: {"url": "//cdn.datatables.net/plug-ins/1.13.4/i18n/ar.json"}
-    # Or pass inline strings — see SLICK_REPORTING_SETTINGS in consumer project settings.
-    "DATATABLE_LANGUAGE": {},
+    # DataTables' `language` option, https://datatables.net/reference/option/language; a project value replaces it.
+    "DATATABLE_LANGUAGE": {
+        "search": _("Search:"),
+        "lengthMenu": _("Show _MENU_ entries"),
+        "info": _("Showing _START_ to _END_ of _TOTAL_ entries"),
+        "infoEmpty": _("Showing 0 to 0 of 0 entries"),
+        "infoFiltered": _("(filtered from _MAX_ total entries)"),
+        "zeroRecords": _("No matching records found"),
+        "emptyTable": _("No data available in table"),
+        "loadingRecords": _("Loading..."),
+        "processing": _("Processing..."),
+        "paginate": {"first": _("First"), "last": _("Last"), "next": _("Next"), "previous": _("Previous")},
+    },
     # LLM assistant defaults.  Override via your own SLICK_REPORTING_SETTINGS.
     "LLM_BACKEND": None,
     "LLM_BACKEND_OPTIONS": None,
@@ -138,17 +188,14 @@ def get_slick_reporting_settings():
     slick_settings.update(user_settings)
     slick_settings["CHARTS"] = slick_chart_settings
 
-    user_number_format = user_settings.get("NUMBER_FORMAT", {})
-    slick_settings["NUMBER_FORMAT"] = {**SLICK_REPORTING_SETTINGS_DEFAULT["NUMBER_FORMAT"], **user_number_format}
+    for key in ("NUMBER_FORMAT", "MESSAGES"):
+        slick_settings[key] = {**SLICK_REPORTING_SETTINGS_DEFAULT[key], **user_settings.get(key, {})}
 
-    # slick_settings = {**SLICK_REPORTING_SETTINGS_DEFAULT, **getattr(settings, "SLICK_REPORTING_SETTINGS", {})}
-    start_date = getattr(settings, "SLICK_REPORTING_DEFAULT_START_DATE", False)
-    end_date = getattr(settings, "SLICK_REPORTING_DEFAULT_END_DATE", False)
     # backward compatibility, todo remove in next major release
-    if start_date:
-        slick_settings["DEFAULT_START_DATE_TIME"] = start_date
-    if end_date:
-        slick_settings["DEFAULT_END_DATE_TIME"] = end_date
+    if getattr(settings, "SLICK_REPORTING_DEFAULT_START_DATE", False):  # pragma: no mutate
+        slick_settings["DEFAULT_START_DATE_TIME"] = get_start_date()
+    if getattr(settings, "SLICK_REPORTING_DEFAULT_END_DATE", False):  # pragma: no mutate
+        slick_settings["DEFAULT_END_DATE_TIME"] = get_end_date()
 
     return slick_settings
 

@@ -9,8 +9,11 @@
 
         <div class="card" id="{{ report.report_slug }}">
             <div class="card-header">
-                <h5 class="card-title">{% translate "Results" %}</h5>
-                <div class="text-secondary small" data-report-date-window></div>
+                {# one block: a flex card header (Tabler) keeps the period line under the title #}
+                <div>
+                    <h5 class="card-title">{% translate "Results" %}</h5>
+                    <div class="text-secondary small" data-report-date-window></div>
+                </div>
             </div>
             <div class="card-body">
                 <div data-report-widget

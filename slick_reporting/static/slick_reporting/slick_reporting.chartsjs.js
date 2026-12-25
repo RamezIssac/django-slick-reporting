@@ -280,11 +280,7 @@
         displayChart: displayChart,
         defaults: {
             // normalStackedTooltipFormatter: normalStackedTooltipFormatter,
-            messages: {
-                noData: 'No Data to display ... :-/',
-                total: 'Total',
-                percent: 'Percent',
-            },
+            messages: {},
             credits: {
                 // text: 'RaSystems.io',
                 // href: 'https://rasystems.io'
