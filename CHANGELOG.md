@@ -130,6 +130,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A traversing crosstab omits the traversed foreign key filter by default** (#117). A report with a traversing
+  ``crosstab_field`` such as ``client__sex`` (or ``status__description``) no longer renders a duplicate filter input
+  for the traversed foreign key (``client_id``), while still allowing ``fkeys_filter_func`` to opt back in and
+  creating the target selector field when the traversing crosstab ends on a foreign key (e.g. ``client__contact``).
 - **Every word the package prints reads in Arabic and German.** The catalogues lacked "Print", "Share", "Copied!",
   the period line ("From %(start)s to %(end)s", "As of", "All time") and "Week". Highcharts showed its default value
   axis title "Values", the ApexCharts toolbar its English menu and zoom titles ("Download SVG", "Zoom In"...), and a
