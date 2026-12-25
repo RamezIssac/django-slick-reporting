@@ -96,6 +96,10 @@ Below are the default settings for django-slick-reporting. You can override them
     Default date time that would appear on the filter form in the end date.
     Unless you set it, it is computed on each read: the end of the current day.
 
+    Under ``USE_TZ`` both defaults are aware in the current time zone, and naive without it.
+    A naive, aware, callable or lazy value set in ``SLICK_REPORTING_DEFAULT_START_DATE`` or
+    ``SLICK_REPORTING_DEFAULT_END_DATE`` is read the same way.
+
 * FONT_AWESOME:
 
     Font awesome is used to display the icon next to the chart title. You can override the following settings:
@@ -165,7 +169,7 @@ Below are the default settings for django-slick-reporting. You can override them
 Old versions settings:
 
 1. ``SLICK_REPORTING_DEFAULT_START_DATE``: Default: the beginning of the current year
-2. ``SLICK_REPORTING_DEFAULT_END_DATE``: Default: the end of the current  year.
+2. ``SLICK_REPORTING_DEFAULT_END_DATE``: Default: the end of the current day.
 3. ``SLICK_REPORTING_FORM_MEDIA``: Controls the media files required by the search form.
    Defaults is:
 

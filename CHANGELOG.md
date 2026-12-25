@@ -130,6 +130,14 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **The default report dates are aware under ``USE_TZ``.** A report run without dates (an ajax or csv request, a
+  direct ``ReportGenerator``) filtered on naive datetimes and Django warned ``received a naive datetime while time zone
+  support is active``. ``app_settings.report_datetime()`` now gives ``get_start_date()``, ``get_end_date()`` and the
+  generator's dates in the current time zone under ``USE_TZ`` and naive without it; a project default may be naive,
+  aware (moved into the current time zone), a callable or a lazy datetime, and the page's settings carry it.
+  "Today" is the current time zone's day, not the server's. A time series report given a start date and no end
+  date no longer fails with ``can't compare offset-naive and offset-aware datetimes``. The figures are the same: a report on sales at midnight and at 23:59 gives the same rows in
+  ``Africa/Cairo`` and ``UTC``, with ``USE_TZ`` on and off.
 - **A CSV export saves under the report's title in the browser, in any language.** The title went into the
   ``Content-Disposition`` header as it was: Django MIME-encoded a header holding an Arabic title and the browser saved
   ``download.csv``, and ``ExportToCSV`` left the name unquoted (``Sales; Q1`` saved as ``Sales``). ``ExportToCSV`` and
