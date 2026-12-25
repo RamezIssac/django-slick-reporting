@@ -248,9 +248,10 @@ class TestInclusiveEndDate(TestCase):
 
     def test_default_end_date_is_kept(self):
         default_end = utc(2020, 6, 1, 9, 30)
-        with patch("slick_reporting.app_settings.SLICK_REPORTING_DEFAULT_END_DATE", default_end):
+        with override_settings(SLICK_REPORTING_DEFAULT_END_DATE=default_end):
             report = ReportGenerator(report_model=SimpleSales, date_field="doc_date", columns=["__total__"])
-        self.assertEqual(report.end_date, default_end.replace(tzinfo=None))
+        self.assertEqual(report.end_date, default_end)
+        self.assertEqual(report.end_date.utcoffset(), timezone.localtime(default_end).utcoffset())
 
     def test_midnight_row_counts_only_in_its_own_month(self):
         buckets, _ = self.get_buckets(self.get_report(utc(2020, 2, 29, 23, 59, 59)))

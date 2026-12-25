@@ -4,8 +4,11 @@
 <div class="card">
     {% if display_title %}
         <div class="card-header">
-            <h5 class="card-title">{{ title }}</h5>
-            <div class="text-secondary small" data-report-date-window></div>
+            {# one block: a flex card header (Tabler) keeps the period line under the title #}
+            <div>
+                <h5 class="card-title">{{ title }}</h5>
+                <div class="text-secondary small" data-report-date-window></div>
+            </div>
         </div>
     {% endif %}
     <div class="card-body">

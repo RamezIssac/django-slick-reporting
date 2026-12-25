@@ -130,6 +130,30 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Every word the package prints reads in Arabic and German.** The catalogues lacked "Print", "Share", "Copied!",
+  the period line ("From %(start)s to %(end)s", "As of", "All time") and "Week". Highcharts showed its default value
+  axis title "Values", the ApexCharts toolbar its English menu and zoom titles ("Download SVG", "Zoom In"...), and a
+  failed chart "Chart could not be loaded". These words live in ``MESSAGES`` only (new keys ``percent``, ``values``,
+  ``no_data``, ``chart_error``, ``chart_menu``, ``download_svg``, ``download_png``, ``download_csv``, ``zoom_in``,
+  ``zoom_out``, ``selection_zoom``, ``pan``, ``reset_zoom``) and the JavaScript reads them from the page's settings.
+  The Highcharts and Chart.js wrappers lose their English ``messages`` literals, and Highcharts reads ``no_data``
+  (was ``noData``); ``$.slick_reporting.highcharts.defaults.messages`` still overrides the setting. The stacked
+  tooltip formatter reads ``percent`` and ``total`` (it called a missing ``String.prototype.format``). A project
+  ``MESSAGES`` dict now sets only the keys it names, like ``NUMBER_FORMAT``. ``DATATABLE_LANGUAGE`` defaults to
+  DataTables' words, translated ("Search:", "Show _MENU_ entries", "Previous", "Next"...); a project value still
+  replaces it whole, and a language set in JS on ``$.slick_reporting.datatable.defaults.datatableOptions`` before
+  the page loads is kept.
+- **A dashboard widget's period line sits under its title.** In a theme whose card header is a flex row (Tabler)
+  the line ran into the title ("Product SalesFrom 2026-01-01 to 2026-12-25"). ``widget_template.html`` and
+  ``report.html`` put the title and the line in one block.
+- **The default report dates are aware under ``USE_TZ``.** A report run without dates (an ajax or csv request, a
+  direct ``ReportGenerator``) filtered on naive datetimes and Django warned ``received a naive datetime while time zone
+  support is active``. ``app_settings.report_datetime()`` now gives ``get_start_date()``, ``get_end_date()`` and the
+  generator's dates in the current time zone under ``USE_TZ`` and naive without it; a project default may be naive,
+  aware (moved into the current time zone), a callable or a lazy datetime, and the page's settings carry it.
+  "Today" is the current time zone's day, not the server's. A time series report given a start date and no end
+  date no longer fails with ``can't compare offset-naive and offset-aware datetimes``. The figures are the same: a report on sales at midnight and at 23:59 gives the same rows in
+  ``Africa/Cairo`` and ``UTC``, with ``USE_TZ`` on and off.
 - **A CSV export saves under the report's title in the browser, in any language.** The title went into the
   ``Content-Disposition`` header as it was: Django MIME-encoded a header holding an Arabic title and the browser saved
   ``download.csv``, and ``ExportToCSV`` left the name unquoted (``Sales; Q1`` saved as ``Sales``). ``ExportToCSV`` and

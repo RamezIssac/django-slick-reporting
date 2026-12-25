@@ -58,7 +58,10 @@ Below are the default settings for django-slick-reporting. You can override them
             },
             "chartsjs": {
                 "entryPoint": "$.slick_reporting.chartsjs.displayChart",
-                "js": ("https://cdn.jsdelivr.net/npm/chart.js", "slick_reporting/slick_reporting.chartsjs.js"),
+                "js": (
+                    "https://cdn.jsdelivr.net/npm/chart.js",
+                    "slick_reporting/slick_reporting.chartsjs.js",
+                ),
             },
             "apexcharts": {
                 "entryPoint": "$.slick_reporting.apexcharts.displayChart",
@@ -66,13 +69,35 @@ Below are the default settings for django-slick-reporting. You can override them
                     "https://cdn.jsdelivr.net/npm/apexcharts@8",
                     "slick_reporting/slick_reporting.apexcharts.js",
                 ),
-                "css": {"all": ("https://cdn.jsdelivr.net/npm/apexcharts@8/dist/apexcharts.min.css",)},
+                "css": {
+                    "all": (
+                        "https://cdn.jsdelivr.net/npm/apexcharts@8/dist/apexcharts.min.css",
+                    )
+                },
             },
         },
         "MESSAGES": {
             "total": _("Total"),
             "export_to_csv": _("Export to CSV"),
             "print_report": _("Print"),
+            "percent": _("Percent"),
+            "values": _("Values"),
+            "no_data": _("No data to display"),
+            "chart_error": _("Chart could not be loaded:"),
+            "chart_menu": _("Menu"),
+            "download_svg": _("Download SVG"),
+            "download_png": _("Download PNG"),
+            "download_csv": _("Download CSV"),
+            "zoom_in": _("Zoom In"),
+            "zoom_out": _("Zoom Out"),
+            "selection_zoom": _("Selection Zoom"),
+            "pan": _("Panning"),
+            "reset_zoom": _("Reset Zoom"),
+        },
+        "DATATABLE_LANGUAGE": {
+            "search": _("Search:"),
+            "lengthMenu": _("Show _MENU_ entries"),
+            # ... DataTables' other words, translated
         },
         # LLM assistant settings
         "LLM_BACKEND": None,
@@ -96,6 +121,10 @@ Below are the default settings for django-slick-reporting. You can override them
     Default date time that would appear on the filter form in the end date.
     Unless you set it, it is computed on each read: the end of the current day.
 
+    Under ``USE_TZ`` both defaults are aware in the current time zone, and naive without it.
+    A naive, aware, callable or lazy value set in ``SLICK_REPORTING_DEFAULT_START_DATE`` or
+    ``SLICK_REPORTING_DEFAULT_END_DATE`` is read the same way.
+
 * FONT_AWESOME:
 
     Font awesome is used to display the icon next to the chart title. You can override the following settings:
@@ -110,7 +139,17 @@ Below are the default settings for django-slick-reporting. You can override them
 
 * MESSAGES:
 
-   The strings used in the front end. You can override them here, it also gives a chance to set and translate them per your requirements.
+   The words the report pages and the chart engines print, translated in the active language. A project sets only
+   the keys it changes and keeps the others. ``total`` labels the table total row and ``percent`` the stacked
+   Highcharts tooltip; ``values`` is the Highcharts value axis title and ``no_data`` its empty chart text;
+   ``chart_error`` shows when a chart engine fails; ``chart_menu``, ``download_*``, ``zoom_in``, ``zoom_out``,
+   ``selection_zoom``, ``pan`` and ``reset_zoom`` name the ApexCharts toolbar.
+
+* DATATABLE_LANGUAGE:
+
+   DataTables' ``language`` option (https://datatables.net/reference/option/language), translated in the active
+   language by default. A project value replaces the whole dict, for example
+   ``{"url": "//cdn.datatables.net/plug-ins/1.13.4/i18n/ar.json"}``.
 
 * LLM_BACKEND:
 
@@ -165,7 +204,7 @@ Below are the default settings for django-slick-reporting. You can override them
 Old versions settings:
 
 1. ``SLICK_REPORTING_DEFAULT_START_DATE``: Default: the beginning of the current year
-2. ``SLICK_REPORTING_DEFAULT_END_DATE``: Default: the end of the current  year.
+2. ``SLICK_REPORTING_DEFAULT_END_DATE``: Default: the end of the current day.
 3. ``SLICK_REPORTING_FORM_MEDIA``: Controls the media files required by the search form.
    Defaults is:
 

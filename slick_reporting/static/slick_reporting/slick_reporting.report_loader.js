@@ -57,7 +57,8 @@
         } catch (e) {
             // Chart engine is not found or some error in the chart rendering,
             // we catch it and display an error message instead of breaking the entire report
-            $("<p class='text-error'>Chart could not be loaded:  <code>" + e + "</code></p> ").insertAfter($elem);
+            let message = $.slick_reporting.escapeHtml($.slick_reporting.defaults.messages.chart_error || '');
+            $("<p class='text-error'>" + message + " <code>" + e + "</code></p> ").insertAfter($elem);
             $elem.remove();
             console.error(e);
         }
@@ -124,15 +125,18 @@
             chartSettings[key] = settings.CHARTS[key].entryPoint;
         })
         $.slick_reporting.report_loader.chart_engines = chartSettings;
-        let messages = settings["MESSAGES"];
+        let messages = settings["MESSAGES"] || {};
+        $.slick_reporting.defaults.messages = messages;
         // TOTAL_LABEL is the key this line read before ``total``; settings that set it keep their label.
         let totalLabel = messages.TOTAL_LABEL || messages.total;
         if (totalLabel) $.slick_reporting.defaults.total_label = totalLabel;
         $.slick_reporting.defaults.number_format = settings["NUMBER_FORMAT"] || null;
 
+        // a language the project set in JS before the page loaded wins over the setting
+        let datatableOptions = $.slick_reporting.datatable.defaults.datatableOptions;
         let datatableLanguage = settings["DATATABLE_LANGUAGE"];
-        if (datatableLanguage && Object.keys(datatableLanguage).length > 0) {
-            $.slick_reporting.datatable.defaults.datatableOptions.language = datatableLanguage;
+        if (!datatableOptions.language && datatableLanguage && Object.keys(datatableLanguage).length > 0) {
+            datatableOptions.language = datatableLanguage;
         }
     }
 

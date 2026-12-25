@@ -23,16 +23,20 @@
 
         let _chart_cache = {};
 
+        function getMessages() {
+            // The page's MESSAGES setting, with the words a project sets on highcharts.defaults.messages on top.
+            return $.extend({}, $.slick_reporting.defaults.messages, $.slick_reporting.highcharts.defaults.messages);
+        }
+
         function normalStackedTooltipFormatter() {
 
             var escapeHtml = $.slick_reporting.escapeHtml;
+            var messages = getMessages();
             var tooltip = '<small>' + escapeHtml(this.x) + '</small><table>' +
                 '<tr><td style="color: ' + this.series.color + '">' + escapeHtml(this.series.name) + ': </td> <td style="text-align: right"><b>' + this.point.y + ' </b></td></tr>' +
-                '<tr><td style="color: ' + this.series.color + '">{pertoTotal}:</td><td style="text-align: right"><b>' + this.point.percentage.toFixed(2) + ' %</b></td></tr>' +
-                '<tr><td> {Total}:</td><td style="text-align: right"><b>' + this.point.stackTotal + '<b></td></tr>' +
+                '<tr><td style="color: ' + this.series.color + '">' + escapeHtml(messages.percent) + ':</td><td style="text-align: right"><b>' + this.point.percentage.toFixed(2) + ' %</b></td></tr>' +
+                '<tr><td> ' + escapeHtml(messages.total) + ':</td><td style="text-align: right"><b>' + this.point.stackTotal + '<b></td></tr>' +
                 '</table>';
-//style="color: '+ this.series.color+'"
-            tooltip = tooltip.format($.slick_reporting.highcharts.defaults.messages);
             return tooltip
 
         }
@@ -70,6 +74,7 @@
                 let chart_data = {};
 
                 let rtl = false; // $.slick_reporting.highcharts.defaults.rtl;
+                let messages = getMessages();
 
                 if (is_time_series) {
                     chart_data = get_time_series_data(response, chartOptions)
@@ -93,6 +98,7 @@
                     },
                     yAxis: {
                         opposite: rtl,
+                        title: {text: messages.values},
                     },
                     xAxis: {
                         labels: {enabled: true},
@@ -235,7 +241,7 @@
 
                 highchart_object.credits = $.slick_reporting.highcharts.defaults.credits;
                 highchart_object.lang = {
-                    noData: $.slick_reporting.highcharts.defaults.messages.noData
+                    noData: messages.no_data
                 };
                 return highchart_object;
             } catch (err) {
@@ -427,11 +433,8 @@
             displayChart: displayChart,
             defaults: {
                 normalStackedTooltipFormatter: normalStackedTooltipFormatter,
-                messages: {
-                    noData: 'No Data to display ... :-/',
-                    total: 'Total',
-                    percent: 'Percent',
-                },
+                // overrides the page's MESSAGES setting for Highcharts charts, e.g. {values: 'Amount'}
+                messages: {},
                 credits: {
                     // text: '',
                     // href: ''
