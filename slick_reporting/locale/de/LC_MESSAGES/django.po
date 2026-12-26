@@ -137,12 +137,12 @@ msgstr "Zurück"
 msgid "The remainder"
 msgstr "Der Rest"
 
-#: fields.py:402
+#: fields.py:448
 #, python-format
 msgid "%(start)s to %(end)s"
 msgstr "%(start)s bis %(end)s"
 
-#: fields.py:410
+#: fields.py:456
 msgid "Week"
 msgstr "Woche"
 

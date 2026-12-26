@@ -189,5 +189,35 @@ Example: You have a client who buys 10 in Jan., 12 in Feb. and 13 in March:
 * `__total__` will return 10 in Jan, 12 in Feb and 13 in March.
 * `__balance__` will return 10 in Jan, 22 in Feb and 35 in March
 
+The balance in a time series
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A balance column is its opening balance plus the movements of its period. In a time series the opening balance of the
+first period is read from every record before that period. Each later period opens with the opening balance of the
+period before it plus that period's movements, with no query of its own.
+
+Example: the client above also bought 5 before January.
+
+* January opens with 5, read from the records before January, and closes with 15.
+* February opens with 15 (5 + 10) and closes with 27.
+* March opens with 27 (15 + 12) and closes with 40.
+
+A period reads its own opening balance from the records before it in these cases:
+
+* it does not start at the instant the period before it ends (custom periods with a gap or an overlap), or that
+  period ends before it starts;
+* its filters differ from that period's in more than the dates (a ``get_date_filters`` rule per column), or the
+  report sets a ``start_date_field_name`` other than its ``end_date_field_name`` with ``"containment"``;
+* the report's queryset is ``distinct()`` or grouped (``values().annotate()``), the report uses
+  ``group_by_custom_querysets``, or the field's ``calculation_method`` is not ``Sum``;
+* the balance field or its opening balance field has its own ``prepare``, ``init_preparation``,
+  ``apply_aggregation`` or ``get_queryset``;
+* the balance field requires another field beside its opening balance, or the opening balance field has ``requires``
+  of its own, or it differs from the balance field in ``calculation_field``, sides, ``group_by``,
+  ``prevent_group_by``, base filters, ``date_field`` or ``queryset``.
+
+A sum of a ``FloatField`` is added in another order and can differ in its last digits. On SQLite, which sums decimals
+as floats, a figure can print with another number of trailing zeros; its value is the same.
+
 
 
