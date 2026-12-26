@@ -69,6 +69,13 @@ class TimeSeriesNameTests(TestCase):
         self.assertEqual(
             self.get_names(utc(2026, 12, 5), utc(2026, 12, 20, 15, 0)), ["Count 5 Dec 2026 to 20 Dec 2026"]
         )
+        self.assertEqual(self.get_names(utc(2026, 12, 5), utc(2026, 12, 20)), ["Count 5 Dec 2026 to 20 Dec 2026"])
+
+    def test_weekly(self):
+        names = self.get_names(utc(2026, 12, 7), utc(2026, 12, 20, 23, 59, 59), "weekly")
+        self.assertEqual(names, [" Count Week 1 2026/12/07", " Count Week 2 2026/12/14"])
+        names = self.get_names(utc(2026, 12, 7), utc(2026, 12, 13, 23, 59, 59), "weekly", language="ar")
+        self.assertEqual(names, [" Count أسبوع 1 2026/12/07"])
 
     def test_date_starts(self):
         on_dates = {"model": UserJoined, "date_field": "date_joined"}

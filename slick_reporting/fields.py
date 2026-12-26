@@ -381,7 +381,7 @@ class ComputationField:
         """
         Get the name of the verbose name of a computation field that's in a time_series.
         should be a mix of the date period of the column and it's verbose name.
-        A monthly (yearly) period starting on the 1st (1 January) is named by its month (year), another by its dates.
+        A monthly (annually) period from the 1st (1 January) is named by its month (year), another by its dates.
         :param date_period: a tuple of (start_date, end_date)
         :param index: the index of the current field in the whole dates to be calculated
         :param dates a list of tuples representing the start and the end date
@@ -393,9 +393,9 @@ class ComputationField:
 
         if pattern == "monthly" and start.day == 1:
             return f"{cls.verbose_name} {date_filter(start, 'F Y')}"
-        elif pattern in ("annually", "yearly") and (start.month, start.day) == (1, 1):
+        elif pattern == "annually" and (start.month, start.day) == (1, 1):
             return f"{cls.verbose_name} {date_filter(start, 'Y')}"
-        elif pattern in ("monthly", "annually", "yearly"):
+        elif pattern in ("monthly", "annually"):
             # The end is exclusive: the last day is the one before it, or the second before for a datetime.
             one = datetime.timedelta(seconds=1) if isinstance(end, datetime.datetime) else datetime.timedelta(days=1)
             last = end - one
