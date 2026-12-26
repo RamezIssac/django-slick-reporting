@@ -18,6 +18,7 @@ from .views import SimpleSalesListReport
 TEMPLATE_AND_CODE_WORDS = [
     *("Share", "Copied!", "Filters", "Results", "Week", "Unknown parameter."),
     *("From %(start)s to %(end)s", "As of %(end)s", "From %(start)s", "All time"),  # the period line
+    "%(start)s to %(end)s",  # a time series period not starting on the 1st
 ]
 
 

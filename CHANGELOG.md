@@ -130,6 +130,15 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A monthly or yearly period that does not start on the 1st is named by its dates.** Each period starts on the day
+  of the month the report starts on, and its column was named after the month it starts in: a monthly report from
+  27 December 2025 to 26 December 2026 showed "December 2025" to "November 2026", the last column holding
+  27 November to 26 December. That period now reads "27 Nov 2026 to 26 Dec 2026" ("من 27 نوفمبر 2026 إلى 26 ديسمبر
+  2026" in Arabic). A period starting on the 1st (1 January for ``annually``) keeps the month's (year's) name, also
+  when the report's end cuts it. ``annually`` periods starting on 1 January read "2026", where they read
+  "2026/01/01 - 2027/01/01". Periods and values are unchanged; a ``get_time_series_field_verbose_name`` override
+  keeps its result.
+
 - **Every word the package prints reads in Arabic and German.** The catalogues lacked "Print", "Share", "Copied!",
   the period line ("From %(start)s to %(end)s", "As of", "All time") and "Week". Highcharts showed its default value
   axis title "Values", the ApexCharts toolbar its English menu and zoom titles ("Download SVG", "Zoom In"...), and a

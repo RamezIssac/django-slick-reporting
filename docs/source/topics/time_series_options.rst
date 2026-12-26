@@ -67,6 +67,26 @@ Here is a quick look at the general use case
             ]
 
 
+How the periods are named
+-------------------------
+
+Each period starts on the day of the month the report starts on. A period's column is named after:
+
+* the month (``December 2026``) for a ``monthly`` period starting on the 1st, also when the report's end cuts it;
+* the year (``2026``) for an ``annually`` period starting on 1 January;
+* its first and last day otherwise, both included (``27 Nov 2026 to 26 Dec 2026``).
+
+Month names follow the active language: in Arabic the last one reads ``من 27 نوفمبر 2026 إلى 26 ديسمبر 2026``.
+
+Example: a ``monthly`` report from 27 December 2025 to 26 December 2026 has 12 columns, from
+``27 Dec 2025 to 26 Jan 2026`` to ``27 Nov 2026 to 26 Dec 2026``. The same report from 1 January to
+31 December 2026 has ``January 2026`` to ``December 2026``.
+
+Note: override ``get_time_series_field_verbose_name`` on a ``ComputationField`` for other names, and not the column's
+``verbose_name`` after the report is built, because the table, the chart, the CSV export and the JSON answer all read
+the name from that method. See "Customize the Computation Field label" below.
+
+
 Allowing the User to Choose the time series pattern
 ---------------------------------------------------
 
