@@ -18,7 +18,7 @@ def utc(*args):
 
 
 class TimeSeriesNameTests(TestCase):
-    """A period that starts on the 1st of a month (or 1 January) carries the month's (year's) name, another its dates."""
+    """A period from the 1st of a month (1 January for a year) carries its month (year), another its dates."""
 
     def get_names(
         self, start_date, end_date, pattern="monthly", language="en", model=SimpleSales, date_field="doc_date"
