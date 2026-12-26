@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import datetime
 from typing import ClassVar
 from warnings import warn
 
@@ -426,6 +427,7 @@ class ComputationField:
         """
         Get the name of the verbose name of a computation field that's in a time_series.
         should be a mix of the date period of the column and it's verbose name.
+        A monthly (annually) period from the 1st (1 January) is named by its month (year), another by its dates.
         :param date_period: a tuple of (start_date, end_date)
         :param index: the index of the current field in the whole dates to be calculated
         :param dates a list of tuples representing the start and the end date
@@ -433,19 +435,27 @@ class ComputationField:
         :return: a verbose string
         """
         dt_format = "%Y/%m/%d"
+        start, end = date_period[0], date_period[1]
 
-        if pattern == "monthly":
-            month_name = date_filter(date_period[0], "F Y")
-            return f"{cls.verbose_name} {month_name}"
+        if pattern == "monthly" and start.day == 1:
+            return f"{cls.verbose_name} {date_filter(start, 'F Y')}"
+        elif pattern == "annually" and (start.month, start.day) == (1, 1):
+            return f"{cls.verbose_name} {date_filter(start, 'Y')}"
+        elif pattern in ("monthly", "annually"):
+            # The end is exclusive: the last day is the one before it, or the second before for a datetime.
+            one = datetime.timedelta(seconds=1) if isinstance(end, datetime.datetime) else datetime.timedelta(days=1)
+            last = end - one
+            period = _("%(start)s to %(end)s") % {
+                "start": date_filter(start, "j M Y"),
+                "end": date_filter(last, "j M Y"),
+            }
+            return f"{cls.verbose_name} {period}"
         elif pattern == "daily":
-            return f"{cls.verbose_name} {date_period[0].strftime(dt_format)}"
+            return f"{cls.verbose_name} {start.strftime(dt_format)}"
         elif pattern == "weekly":
-            return f' {cls.verbose_name} {_("Week")} {index + 1} {date_period[0].strftime(dt_format)}'
-        elif pattern == "yearly":
-            year = date_filter(date_period[0], "Y")
-            return f"{cls.verbose_name} {year}"
+            return f' {cls.verbose_name} {_("Week")} {index + 1} {start.strftime(dt_format)}'
 
-        return f"{cls.verbose_name} {date_period[0].strftime(dt_format)} - {date_period[1].strftime(dt_format)}"
+        return f"{cls.verbose_name} {start.strftime(dt_format)} - {end.strftime(dt_format)}"
 
 
 class FirstBalanceField(ComputationField):

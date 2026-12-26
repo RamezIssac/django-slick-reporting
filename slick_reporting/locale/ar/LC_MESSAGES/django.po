@@ -138,7 +138,12 @@ msgstr "السابق"
 msgid "The remainder"
 msgstr "المتبقي"
 
-#: fields.py:397
+#: fields.py:448
+#, python-format
+msgid "%(start)s to %(end)s"
+msgstr "من %(start)s إلى %(end)s"
+
+#: fields.py:456
 msgid "Week"
 msgstr "أسبوع"
 
