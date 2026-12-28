@@ -238,11 +238,10 @@ def _relation_label(relation):
     return related._meta.verbose_name
 
 
-def _computation_title(report_model, method, path):
-    """Return the lazy title of ``method`` over ``path`` on a validated path: 'Total value', 'Number of sales'.
-    The relations on the path, or the counted field, follow in brackets: 'Total value (order)'."""
+def _title_relations(report_model, method, relation_names):
+    """Follow ``relation_names`` from ``report_model``; return the model reached, the model whose rows a Count
+    counts, and the labels of the relations a title shows."""
     model = rows_model = report_model
-    *relation_names, field_name = path.split("__")
     relations = []
     for name in relation_names:
         relation = model._meta.get_field(name)
@@ -253,6 +252,14 @@ def _computation_title(report_model, method, path):
             if not relations and label == model._meta.verbose_name:
                 continue
         relations.append(label)
+    return model, rows_model, relations
+
+
+def _computation_title(report_model, method, path):
+    """Return the lazy title of ``method`` over ``path`` on a validated path: 'Total value', 'Number of sales'.
+    The relations on the path, or the counted field, follow in brackets: 'Total value (order)'."""
+    *relation_names, field_name = path.split("__")
+    model, rows_model, relations = _title_relations(report_model, method, relation_names)
     field = model._meta.get_field(field_name)
     if method == "Count":
         title = format_lazy(_("Number of {rows}"), rows=rows_model._meta.verbose_name_plural)
