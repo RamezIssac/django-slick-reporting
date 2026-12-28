@@ -17,7 +17,17 @@ from django.core.exceptions import (
     PermissionDenied,
     ValidationError,
 )
-from django.db.models import CharField, DateField, ForeignKey, IntegerField, Model, Q, QuerySet, TextField
+from django.db.models import (
+    CharField,
+    DateField,
+    ForeignKey,
+    ForeignObjectRel,
+    IntegerField,
+    Model,
+    Q,
+    QuerySet,
+    TextField,
+)
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 
@@ -216,6 +226,18 @@ def _value_type(method, field, path):
     return field_type, None
 
 
+def _relation_label(relation):
+    """Name a relation in a title: a field by its verbose name, a reverse relation by its model, with the field it
+    comes back through when that model relates back more than once: 'Transfer from warehouse'."""
+    if not isinstance(relation, ForeignObjectRel):
+        return relation.verbose_name
+    related = relation.related_model
+    back = [f for f in related._meta.get_fields() if not f.auto_created and f.related_model is relation.model]
+    if len(back) > 1:
+        return format_lazy("{} {}", related._meta.verbose_name, relation.field.verbose_name)
+    return related._meta.verbose_name
+
+
 def _computation_title(report_model, method, path):
     """Return the lazy title of ``method`` over ``path`` on a validated path: 'Total value', 'Number of sales'.
     The relations on the path, or the counted field, follow in brackets: 'Total value (order)'."""
@@ -224,12 +246,13 @@ def _computation_title(report_model, method, path):
     relations = []
     for name in relation_names:
         relation = model._meta.get_field(name)
-        model = relation.related_model
+        model, label = relation.related_model, _relation_label(relation)
         if method == "Count" and (relation.one_to_many or relation.many_to_many):
-            # Past a to-many relation, Count counts that model's rows.
-            rows_model, relations = model, []
-        else:
-            relations.append(getattr(relation, "verbose_name", None) or model._meta.verbose_name)
+            # Past a to-many relation, Count counts that model's rows; a first hop the rows already name is left out.
+            rows_model = model
+            if not relations and label == model._meta.verbose_name:
+                continue
+        relations.append(label)
     field = model._meta.get_field(field_name)
     if method == "Count":
         title = format_lazy(_("Number of {rows}"), rows=rows_model._meta.verbose_name_plural)

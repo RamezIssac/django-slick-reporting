@@ -168,8 +168,9 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
     in the reader's language: ``Total value``, ``Average price``, ``Lowest price``, ``Highest price``, and
     ``Earliest date`` / ``Latest date`` for a ``Min`` / ``Max`` of a date. ``Count`` names the counted rows,
     the ``report_model`` plural or the model past a reverse relation: ``Number of sales``. The relations on
-    the path, and the field ``Count`` reads when it is not the primary key, follow in brackets. For example,
-    on ``SalesTransaction``, ``{"method": "Sum", "field": "order__value"}`` is ``Total value (order)``,
+    the path, and the field ``Count`` reads when it is not the primary key, follow in brackets; a reverse
+    relation from a model that relates back twice adds the field it comes through. For example, on a ``Sale``
+    model with plural "sales", ``{"method": "Sum", "field": "order__value"}`` is ``Total value (order)``,
     ``{"method": "Count", "field": "client"}`` is ``Number of sales (client)``, and in Arabic
     ``{"method": "Sum", "field": "value"}`` reads ``إجمالي القيمة``. Period and crosstab headings start with
     the title (``Total value January 2026``).

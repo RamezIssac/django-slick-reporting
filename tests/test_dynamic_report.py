@@ -1018,6 +1018,26 @@ class DynamicReportTitlesTest(BaseTestData, TestCase):
             ["Total value (Sale)", "Number of Sales", "Number of Sales (product)"],
         )
 
+    def test_columns_on_different_paths_get_different_titles(self):
+        """A count past a later to-many hop, and two reverse relations from one model, keep their relations apart."""
+        counts = [{"method": "Count", "field": "id"}, {"method": "Count", "field": "client__simplesales__id"}]
+        self.assertEqual(
+            self.labels("tests.SimpleSales", counts), ["Number of Sales", "Number of Sales (client / Sale)"]
+        )
+        transfers = [
+            {"method": "Sum", "field": "transfers_out__quantity"},
+            {"method": "Sum", "field": "transfers_in__quantity"},
+            {"method": "Count", "field": "transfers_in__id"},
+        ]
+        self.assertEqual(
+            self.labels("tests.Client", transfers, allowed_models=[*ALLOWED, "tests.ClientTransfer"]),
+            [
+                "Total quantity (Transfer from client)",
+                "Total quantity (Transfer to client)",
+                "Number of Transfers (Transfer to client)",
+            ],
+        )
+
     def test_a_given_title_wins_and_an_empty_one_falls_back(self):
         """A verbose_name in the spec is the title; an empty one gets the default."""
         columns = [VALUE_SUM, {"method": "Sum", "field": "value", "name": "untitled", "verbose_name": ""}]

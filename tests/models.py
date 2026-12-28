@@ -346,3 +346,14 @@ class Subscription(models.Model):
     start_date = models.DateField()
     end_date = models.DateField(null=True, blank=True)
     amount = models.IntegerField(default=0)
+
+
+class ClientTransfer(models.Model):
+    """Stock moved from one client to another: two relations back to Client."""
+
+    from_client = models.ForeignKey(Client, on_delete=models.CASCADE, related_name="transfers_out")
+    to_client = models.ForeignKey(Client, on_delete=models.CASCADE, related_name="transfers_in")
+    quantity = models.IntegerField(default=0)
+
+    class Meta:
+        verbose_name = "Transfer"
