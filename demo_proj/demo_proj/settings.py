@@ -9,6 +9,7 @@ https://docs.djangoproject.com/en/4.2/topics/settings/
 For the full list of settings and their values, see
 https://docs.djangoproject.com/en/4.2/ref/settings/
 """
+
 import os
 from pathlib import Path
 
@@ -164,28 +165,57 @@ LOGGING = {
         },
     },
     "loggers": {
+        # DEBUG writes whole prompts and answers to the server log.
         "slick_reporting": {
             "handlers": ["console"],
-            "level": "DEBUG",
+            "level": os.getenv("SLICK_REPORTING_LOG_LEVEL", "INFO"),
+            "propagate": False,
+        },
+        "demo_app": {
+            "handlers": ["console"],
+            "level": "INFO",
             "propagate": False,
         },
     },
 }
 
+AUTHENTICATION_BACKENDS = [
+    "django.contrib.auth.backends.ModelBackend",
+    # Every visitor may view the assistant's listed models, and nothing else.
+    "demo_app.assistant.ListedModelsViewBackend",
+]
+
+# "Ask the data" for every visitor. The OpenRouter account allows 1000 free requests a day and 20 a minute, shared
+# with another demo; a question takes 2 requests, at most MAX_REQUESTS when models refuse.
+ASK_THE_DATA = {
+    "ON": bool(os.getenv("OPENROUTER_API_KEY")),
+    "PER_VISITOR_PER_DAY": int(os.getenv("ASK_THE_DATA_PER_VISITOR", "10")),
+    "ALL_VISITORS_PER_DAY": int(os.getenv("ASK_THE_DATA_PER_DAY", "150")),
+    "PER_MINUTE": 4,
+    "IN_FLIGHT": 2,
+    "MAX_REQUESTS": 4,
+    "DEADLINE": 60,
+    "KEEP_DAYS": 90,
+}
+# Free OpenRouter models in the order they are asked; ids end in ":free". Free models come and go: the
+# ASK_THE_DATA_MODELS environment variable replaces the list.
+ASK_THE_DATA_MODELS = [model.strip() for model in os.getenv("ASK_THE_DATA_MODELS", "").split(",") if model.strip()] or [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+]
+
 SLICK_REPORTING_SETTINGS = {
-    # "Ask the data" assistant, powered by OpenRouter (https://openrouter.ai)
-    # using a free-tier model. Put your key in the OPENROUTER_API_KEY env var
-    # (never in this file). Override the model via SLICK_REPORTING_LLM_MODEL;
-    # browse free models at https://openrouter.ai/models?q=free
-    # nex-agi/nex-n2.5-mini:free verified best on the demo evaluation set
-    # (2026-09); google/gemma-4-31b-it:free is an alternative but its free
-    # pool is often rate-limited upstream.
-    "LLM_BACKEND": "slick_reporting.llm.backends.OpenRouterBackend",
+    # "Ask the data" on free OpenRouter models; the key comes from the OPENROUTER_API_KEY environment variable.
+    "LLM_BACKEND": "demo_app.assistant.FallbackOpenRouterBackend",
     "LLM_BACKEND_OPTIONS": {
-        "model": os.getenv("SLICK_REPORTING_LLM_MODEL", "nex-agi/nex-n2.5-mini:free"),
+        "models": ASK_THE_DATA_MODELS,
         "temperature": 0.2,
-        # Free-tier models may be briefly rate-limited upstream; give them time.
-        "timeout": 300,
+        "timeout": 30,
+        "max_requests": ASK_THE_DATA["MAX_REQUESTS"],
+        "deadline": ASK_THE_DATA["DEADLINE"],
+        # Reasoning off: 4 to 25 seconds a question on the demo data, 41 to 143 with it on (2026-12-28).
+        "extra_payload": {"reasoning": {"effort": "none"}},
     },
     # The only models the assistant reads, with the visitor's view permission.
     "LLM_CATALOG_MODELS": [

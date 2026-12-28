@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **``AskLLMView.has_access(request)`` and ``AskLLMView.get_backend()``**: a subclass of the assistant view decides who
+  may ask and which backend answers. By default ``REPORT_VIEW_ACCESS_FUNCTION`` decides and ``get_llm_backend()``
+  answers. The demo's ``demo_app/assistant.py`` uses both to let every visitor ask within daily limits and to log each
+  question.
 - **ApexCharts is a built-in chart engine** next to Highcharts and Chart.js: set ``chart_engine = "apexcharts"``.
   The wrapper, ``slick_reporting/slick_reporting.apexcharts.js``, draws group-by, time series and crosstab reports
   as pie, bar, column, line and area charts, with ``plot_total`` and ``stacking``. A project ``CHARTS["apexcharts"]``
@@ -127,6 +131,9 @@ All notable changes to this project will be documented in this file.
     dropped for the label column the report adds, and ``report_slug`` is ``dynamic_report``.
   - A failing language model answers 502 with one plain sentence; error responses no longer carry the model's raw
     text.
+- **``OPENROUTER_DEFAULT_MODEL`` is ``nvidia/nemotron-3.5-super-vl:free``.** The old default, ``nex-agi/nex-n2.5-mini:free``, is gone
+  from OpenRouter. With ``"extra_payload": {"reasoning": {"effort": "none"}}`` it answered the demo questions in 4 to 16
+  seconds, 41 to 128 without.
 - **Django 4.2 or later is required** (``install_requires`` said ``django>=2.2``; the classifiers and CI already
   start at 4.2). The CSV export uses ``django.utils.http.content_disposition_header()``, new in Django 4.2.
 - **Dependencies**: `pytz` is no longer installed (nothing imports it). The TOON prompt serializer's

@@ -77,7 +77,7 @@ class AskLLMView(View):
 
     def post(self, request, *args, **kwargs):
         started_at = time.perf_counter()
-        if not llm_access_check(request):
+        if not self.has_access(request):
             return JsonResponse({"error": "Forbidden"}, status=403)
 
         try:
@@ -89,7 +89,7 @@ class AskLLMView(View):
         if not question:
             return JsonResponse({"error": "question is required"}, status=400)
 
-        backend = get_llm_backend()
+        backend = self.get_backend()
         if backend.__class__.__name__ == "EchoBackend" and not SLICK_REPORTING_SETTINGS.get("LLM_BACKEND"):
             return JsonResponse(
                 {
@@ -120,6 +120,14 @@ class AskLLMView(View):
         }
         logger.debug("AskLLMView completed in %.3fs", duration)  # pragma: no mutate
         return JsonResponse(response_data)
+
+    def has_access(self, request):
+        """Whether ``request`` may ask; ``REPORT_VIEW_ACCESS_FUNCTION`` decides by default."""
+        return llm_access_check(request)
+
+    def get_backend(self):
+        """Return the LLM backend that answers this question."""
+        return get_llm_backend()
 
     def plan(self, request, question, backend, plain_text):
         """Stage 1: ask the LLM for a report configuration over the listed models the user may view."""

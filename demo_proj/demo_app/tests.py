@@ -6,13 +6,21 @@ import tempfile
 from pathlib import Path
 from unittest import skipIf
 
+import json
+import time
+from unittest.mock import patch
+from urllib.error import HTTPError
+
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
 from django.db import connection
-from django.test import SimpleTestCase, TestCase
+from django.test import Client as DjangoClient
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from . import helpers
-from .models import Client, MonthlySalesSummary, Product, ProductCategory, SalesTransaction
+from .assistant import BUSY_MESSAGE, DAY_MESSAGE, OFF_MESSAGE, VISITOR_MESSAGE, FallbackOpenRouterBackend
+from .models import AssistantQuestion, Client, MonthlySalesSummary, Product, ProductCategory, SalesTransaction
 
 try:
     import weasyprint
@@ -244,3 +252,287 @@ class DotenvSettingsTests(SimpleTestCase):
         probe = "import sentry_sdk; print(sentry_sdk.get_client().options['environment'])"
         sentry_env = {"SENTRY_DSN": "https://key@errors.example.com/1", "SENTRY_ENVIRONMENT": ""}
         self.assertEqual(self.import_settings_probe(os.devnull, sentry_env, probe=probe), "production")
+
+
+ASK_LIMITS = {
+    "ON": True,
+    "PER_VISITOR_PER_DAY": 2,
+    "ALL_VISITORS_PER_DAY": 3,
+    "PER_MINUTE": 10,
+    "IN_FLIGHT": 2,
+    "MAX_REQUESTS": 4,
+    "DEADLINE": 60,
+    "KEEP_DAYS": 90,
+}
+SALES_PLAN = {
+    "report": {
+        "report_model": "demo_app.SalesTransaction",
+        "group_by": "product",
+        "columns": ["name", {"method": "Sum", "field": "value", "name": "value__sum"}],
+    }
+}
+
+
+class FakeBackend:
+    """Answers the plan prompt with ``plan`` and the answer prompt with ``answer``."""
+
+    def __init__(self, plan=SALES_PLAN, answer=None):
+        """Keep the two replies."""
+        self.plan, self.answer = plan, answer or {"answer": "Widget A sold most."}
+        self.models_used = []
+
+    def complete(self, prompt):
+        """Reply as the model would, and note the model."""
+        self.models_used.append("fake/model:free")
+        return json.dumps(self.plan if "Available catalog" in prompt else self.answer)
+
+
+@override_settings(ASK_THE_DATA=ASK_LIMITS)
+class AskTheDataTests(TestCase):
+    """Every visitor may ask, within the limits; every question is logged."""
+
+    @classmethod
+    def setUpTestData(cls):
+        """One product, one client, one sale."""
+        product = Product.objects.create(name="Widget A")
+        client = Client.objects.create(name="Client US", country="US")
+        SalesTransaction.objects.create(
+            number="INV-1", date=timezone.now(), client=client, product=product, quantity=2, price=10
+        )
+
+    def ask(self, backend=None, client=None, question="Which product sold most?"):
+        """POST a question as an anonymous visitor."""
+        with patch("slick_reporting.llm.views.get_llm_backend", return_value=backend or FakeBackend()):
+            return (client or self.client).post(
+                "/dashboard/ask/", data=json.dumps({"question": question}), content_type="application/json"
+            )
+
+    def test_anonymous_visitor_gets_an_answer_and_it_is_logged(self):
+        """An anonymous visitor's question is answered and logged with its report and model."""
+        response = self.ask()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["answer"], "Widget A sold most.")
+        entry = AssistantQuestion.objects.get()
+        self.assertEqual(
+            (entry.question, entry.answer, entry.status, entry.model, entry.error),
+            ("Which product sold most?", "Widget A sold most.", "answered", "fake/model:free", ""),
+        )
+        self.assertEqual(entry.report_config, SALES_PLAN["report"])
+        self.assertEqual(len(entry.visitor), 16)
+        self.assertIsNotNone(entry.seconds)
+
+    def test_limit_per_visitor_then_for_all_visitors(self):
+        """A new session passes the visitor limit but not the limit for all visitors."""
+        self.assertEqual([self.ask().status_code for _ in range(2)], [200, 200])
+        response = self.ask()
+        self.assertEqual((response.status_code, response.json()), (429, {"error": VISITOR_MESSAGE}))
+        # Cleared cookies make a new visitor, who still meets the limit for all visitors.
+        self.assertEqual(self.ask(client=DjangoClient()).status_code, 200)
+        response = self.ask(client=DjangoClient())
+        self.assertEqual((response.status_code, response.json()), (429, {"error": DAY_MESSAGE}))
+        self.assertEqual(AssistantQuestion.objects.count(), 3)
+        self.assertEqual(len(set(AssistantQuestion.objects.values_list("visitor", flat=True))), 2)
+
+    def test_busy_when_questions_are_in_flight(self):
+        """IN_FLIGHT pending questions make the next one wait."""
+        for _ in range(2):
+            AssistantQuestion.objects.create(visitor="other", question="q")
+        response = self.ask()
+        self.assertEqual((response.status_code, response.json()), (429, {"error": BUSY_MESSAGE}))
+
+    @override_settings(ASK_THE_DATA={**ASK_LIMITS, "PER_MINUTE": 1})
+    def test_busy_past_the_questions_per_minute(self):
+        """PER_MINUTE questions in the last minute make the next one wait."""
+        AssistantQuestion.objects.create(visitor="other", question="q", status="answered")
+        self.assertEqual(self.ask().json(), {"error": BUSY_MESSAGE})
+
+    def test_stale_pending_entries_do_not_hold_the_assistant(self):
+        """Pending entries older than twice the deadline do not count as in flight."""
+        for _ in range(2):
+            stale = AssistantQuestion.objects.create(visitor="other", question="q")
+            AssistantQuestion.objects.filter(pk=stale.pk).update(
+                created_at=timezone.now() - datetime.timedelta(hours=1)
+            )
+        self.assertEqual(self.ask().status_code, 200)
+
+    def test_entries_older_than_90_days_go_away(self):
+        """A question removes the log entries older than KEEP_DAYS."""
+        old = AssistantQuestion.objects.create(visitor="other", question="old", status="answered")
+        AssistantQuestion.objects.filter(pk=old.pk).update(created_at=timezone.now() - datetime.timedelta(days=91))
+        kept = AssistantQuestion.objects.create(visitor="other", question="kept", status="answered")
+        AssistantQuestion.objects.filter(pk=kept.pk).update(created_at=timezone.now() - datetime.timedelta(days=89))
+        self.ask()
+        self.assertEqual(
+            set(AssistantQuestion.objects.values_list("question", flat=True)), {"kept", "Which product sold most?"}
+        )
+
+    def test_failed_language_model_reads_as_one_sentence_and_is_logged(self):
+        """A failing backend shows one sentence and logs the entry as failed."""
+
+        class Busy:
+            models_used = []
+
+            def complete(self, prompt):
+                raise RuntimeError("HTTP Error 429: Too Many Requests")
+
+        with self.assertLogs("slick_reporting.llm.views", "ERROR"):
+            response = self.ask(Busy())
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn("429", response.json()["error"])
+        entry = AssistantQuestion.objects.get()
+        self.assertEqual((entry.status, entry.error), ("failed", response.json()["error"]))
+
+    def test_failed_question_logs_the_models_tried(self):
+        """A question no model answers logs the models that refused."""
+        busy = HTTPError("u", 429, "Too Many Requests", {}, None)
+        backend = FallbackOpenRouterBackend(["a:free", "b:free"], api_key="k")
+        with patch("urllib.request.urlopen", side_effect=busy), self.assertLogs("demo_app.assistant", "INFO"):
+            with self.assertLogs("slick_reporting.llm.views", "ERROR"):
+                self.assertEqual(self.ask(backend).status_code, 502)
+        self.assertEqual(AssistantQuestion.objects.get().model, "a:free, b:free (none answered)")
+
+    def test_visitor_reads_only_the_listed_models(self):
+        """A visitor's report on a model outside the list is refused."""
+        plan = {"report": {"report_model": "auth.User", "group_by": "username", "columns": ["email"]}}
+        response = self.ask(FakeBackend(plan=plan))
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("report_data", response.json())
+        log = {"report": {"report_model": "demo_app.AssistantQuestion", "group_by": "visitor", "columns": ["question"]}}
+        self.assertEqual(self.ask(FakeBackend(plan=log)).status_code, 400)
+        self.assertEqual(set(AssistantQuestion.objects.values_list("status", flat=True)), {"failed"})
+
+    def test_empty_question_is_refused_without_a_log_entry(self):
+        """An empty question gets a 400 and no log entry."""
+        self.assertEqual(self.ask(question=" ").status_code, 400)
+        self.assertFalse(AssistantQuestion.objects.exists())
+
+    @override_settings(ASK_THE_DATA={**ASK_LIMITS, "ON": False})
+    def test_without_a_key_the_assistant_is_off(self):
+        """Without OPENROUTER_API_KEY the endpoint answers 503 and the box says it is off."""
+        response = self.ask()
+        self.assertEqual((response.status_code, response.json()), (503, {"error": OFF_MESSAGE}))
+        content = self.client.get("/dashboard/").content.decode()
+        self.assertIn("The assistant is off on this site.", content)
+        self.assertNotIn('id="ai-question-form"', content)
+
+    def test_dashboard_says_questions_are_kept_and_go_outside(self):
+        """The dashboard notice says where questions go, and the page escapes the model's text."""
+        content = self.client.get("/dashboard/").content.decode()
+        self.assertIn("kept for 90 days", content)
+        self.assertIn("keep personal data out of the box", content)
+        self.assertNotIn(".html(", content)
+
+
+class ListedModelsViewBackendTests(TestCase):
+    """Visitors may view the listed models and nothing else."""
+
+    def test_visitor_permissions(self):
+        """Visitors may view the listed models and nothing else."""
+        visitor = AnonymousUser()
+        self.assertTrue(visitor.has_perm("demo_app.view_salestransaction"))
+        self.assertTrue(visitor.has_perm("demo_app.view_client"))
+        self.assertFalse(visitor.has_perm("demo_app.change_salestransaction"))
+        self.assertFalse(visitor.has_perm("demo_app.view_assistantquestion"))
+        self.assertFalse(visitor.has_perm("auth.view_user"))
+
+
+class FallbackOpenRouterBackendTests(SimpleTestCase):
+    """A refusing model hands the question to the next, within the request budget."""
+
+    def backend(self, replies, **options):
+        """A backend over three models whose HTTP replies come from ``replies`` in order."""
+        backend = FallbackOpenRouterBackend(["a:free", "b:free", "c:free"], api_key="k", **options)
+        calls = []
+
+        def fake_urlopen(request, timeout=None):
+            calls.append(json.loads(request.data)["model"])
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            if isinstance(reply, tuple):
+                time.sleep(reply[1])
+                reply = reply[0]
+            return FakeHTTPResponse(reply)
+
+        return backend, calls, patch("urllib.request.urlopen", side_effect=fake_urlopen)
+
+    def test_busy_model_hands_over_to_the_next(self):
+        """A 429 from the first model hands the question to the next one."""
+        busy = HTTPError("u", 429, "Too Many Requests", {}, None)
+        backend, calls, urlopen = self.backend([busy, "plan", "answer"])
+        with urlopen, self.assertLogs("demo_app.assistant", "INFO"):
+            self.assertEqual(backend.complete("p1"), "plan")
+            self.assertEqual(backend.complete("p2"), "answer")
+        # The answer starts with the model that planned.
+        self.assertEqual(calls, ["a:free", "b:free", "b:free"])
+        self.assertEqual(backend.models_used, ["b:free", "b:free"])
+
+    def test_empty_answer_hands_over(self):
+        """An empty answer counts as a refusal."""
+        backend, calls, urlopen = self.backend(["  ", "plan"])
+        with urlopen:
+            self.assertEqual(backend.complete("p"), "plan")
+        self.assertEqual(calls, ["a:free", "b:free"])
+
+    def test_request_budget_ends_the_question(self):
+        """No model is asked past max_requests."""
+        busy = HTTPError("u", 429, "Too Many Requests", {}, None)
+        backend, calls, urlopen = self.backend([busy, busy], max_requests=2)
+        with urlopen, self.assertLogs("demo_app.assistant", "INFO"), self.assertRaises(RuntimeError):
+            backend.complete("p")
+        self.assertEqual(calls, ["a:free", "b:free"])
+
+    def test_deadline_ends_the_question(self):
+        """No model is asked past the deadline."""
+        backend, calls, urlopen = self.backend(["plan"], deadline=0)
+        with urlopen, self.assertRaises(RuntimeError):
+            backend.complete("p")
+        self.assertEqual(calls, [])
+
+    def test_slow_reply_is_cut_at_the_deadline(self):
+        """A reply slower than the deadline is abandoned at the deadline, whatever the socket timeout."""
+        backend, calls, urlopen = self.backend([("plan", 3)], deadline=0.5)
+        backend.min_request_seconds = 0.1
+        started = time.monotonic()
+        with urlopen, self.assertLogs("demo_app.assistant", "INFO"), self.assertRaises(RuntimeError):
+            backend.complete("p")
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertEqual(calls, ["a:free"])
+
+
+class FakeHTTPResponse:
+    """A chat completions reply holding ``content``."""
+
+    status = 200
+
+    def __init__(self, content):
+        """Keep the reply text."""
+        self.body = json.dumps({"choices": [{"message": {"content": content}}], "model": "m"}).encode()
+
+    def read(self):
+        """Return the JSON body."""
+        return self.body
+
+    def __enter__(self):
+        """Use as a context manager."""
+        return self
+
+    def __exit__(self, *exc):
+        """Close nothing."""
+        return False
+
+
+class AssistantLogAdminTests(TestCase):
+    """The log is read-only in the admin, with a filter for failed questions."""
+
+    def test_read_only_with_status_filter(self):
+        """The admin log is read-only and filters the failed questions."""
+        superuser = get_user_model().objects.create_superuser("admin", "admin@example.com", "password")
+        self.client.force_login(superuser)
+        entry = AssistantQuestion.objects.create(visitor="v", question="q", status="failed", error="e")
+        changelist = self.client.get("/admin/demo_app/assistantquestion/?status__exact=failed")
+        self.assertContains(changelist, "q")
+        self.assertEqual(self.client.get("/admin/demo_app/assistantquestion/add/").status_code, 403)
+        detail = self.client.get(f"/admin/demo_app/assistantquestion/{entry.pk}/change/")
+        self.assertEqual(detail.status_code, 200)
+        self.assertNotContains(detail, 'name="_save"')
