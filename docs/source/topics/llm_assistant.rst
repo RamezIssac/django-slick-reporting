@@ -67,9 +67,9 @@ model unless told otherwise:
             # https://openrouter.ai/models?q=free
             "model": "nvidia/nemotron-3.5-super-vl:free",
             "temperature": 0.2,
-            # Reasoning off is faster and less accurate: on the demo questions
-            # (2026-12-28) 7 of 10 right in 4 to 16 seconds, against 10 of 10
-            # in 41 to 128 seconds with reasoning on.
+            # Reasoning off answers in seconds; on the demo questions
+            # (2026-12-28) it got 9 of 10 right, against 10 of 10 in 41 to
+            # 128 seconds with reasoning on.
             # "extra_payload": {"reasoning": {"effort": "none"}},
             # Optional OpenRouter attribution headers:
             # "site_url": "https://your-site.example",

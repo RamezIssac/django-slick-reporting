@@ -131,9 +131,14 @@ All notable changes to this project will be documented in this file.
     dropped for the label column the report adds, and ``report_slug`` is ``dynamic_report``.
   - A failing language model answers 502 with one plain sentence; error responses no longer carry the model's raw
     text.
-- **``OPENROUTER_DEFAULT_MODEL`` is ``nvidia/nemotron-3.5-super-vl:free``.** The old default, ``nex-agi/nex-n2.5-mini:free``, is gone
-  from OpenRouter. On the demo questions it got 10 of 10 right in 41 to 128 seconds, and 7 of 10 in 4 to 16 seconds
-  with ``"extra_payload": {"reasoning": {"effort": "none"}}``.
+- **The answer stage reads each row under its column label** (``Sum value July 2026``, not ``value__sumTS20260801``),
+  and its prompt asks for the main figure and at most three supporting figures copied from the rows. On the ten demo
+  questions with reasoning off, right answers went from 7 of 10 to 9 of 10.
+- **``OpenAICompatibleBackend``'s ``timeout`` bounds the whole reply**: a reply that trickles in past it raises
+  ``TimeoutError``. Before, it bounded each socket read, and a reply sending a byte every few seconds never timed out.
+- **``OPENROUTER_DEFAULT_MODEL`` is ``nvidia/nemotron-3.5-super-vl:free``.** The old default,
+  ``nex-agi/nex-n2.5-mini:free``, is gone from OpenRouter. On the demo questions it got 10 of 10 right in 41 to 128
+  seconds, and 9 of 10 in seconds with ``"extra_payload": {"reasoning": {"effort": "none"}}``.
 - **Django 4.2 or later is required** (``install_requires`` said ``django>=2.2``; the classifiers and CI already
   start at 4.2). The CSV export uses ``django.utils.http.content_disposition_header()``, new in Django 4.2.
 - **Dependencies**: `pytz` is no longer installed (nothing imports it). The TOON prompt serializer's

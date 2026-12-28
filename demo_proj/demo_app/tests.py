@@ -1,13 +1,12 @@
 import datetime
+import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest import skipIf
-
-import json
-import time
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -391,6 +390,26 @@ class AskTheDataTests(TestCase):
                 self.assertEqual(self.ask(backend).status_code, 502)
         self.assertEqual(AssistantQuestion.objects.get().model, "a:free, b:free (none answered)")
 
+    def test_plan_and_answer_stages_get_their_own_payload(self):
+        """The plan goes without reasoning, the answer with the answer payload's reasoning budget."""
+        backend = FallbackOpenRouterBackend(
+            ["a:free"],
+            api_key="k",
+            extra_payload={"reasoning": {"effort": "none"}, "top_p": 1},
+            answer_extra_payload={"reasoning": {"max_tokens": 512}},
+        )
+        sent = []
+
+        def fake_urlopen(request, timeout=None):
+            payload = json.loads(request.data)
+            sent.append((payload["reasoning"], payload["top_p"]))
+            is_plan = "Available catalog" in payload["messages"][0]["content"]
+            return FakeHTTPResponse(json.dumps(SALES_PLAN if is_plan else {"answer": "Widget A sold most."}))
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            self.assertEqual(self.ask(backend).json()["answer"], "Widget A sold most.")
+        self.assertEqual(sent, [({"effort": "none"}, 1), ({"max_tokens": 512}, 1)])
+
     def test_visitor_reads_only_the_listed_models(self):
         """A visitor's report on a model outside the list is refused."""
         plan = {"report": {"report_model": "auth.User", "group_by": "username", "columns": ["email"]}}
@@ -420,6 +439,7 @@ class AskTheDataTests(TestCase):
         content = self.client.get("/dashboard/").content.decode()
         self.assertIn("kept for 90 days", content)
         self.assertIn("keep personal data out of the box", content)
+        self.assertIn("The table under the answer holds the figures.", content)
         self.assertNotIn(".html(", content)
 
 
@@ -449,9 +469,6 @@ class FallbackOpenRouterBackendTests(SimpleTestCase):
             reply = replies.pop(0)
             if isinstance(reply, Exception):
                 raise reply
-            if isinstance(reply, tuple):
-                time.sleep(reply[1])
-                reply = reply[0]
             return FakeHTTPResponse(reply)
 
         return backend, calls, patch("urllib.request.urlopen", side_effect=fake_urlopen)
@@ -490,8 +507,8 @@ class FallbackOpenRouterBackendTests(SimpleTestCase):
         self.assertEqual(calls, [])
 
     def test_slow_reply_is_cut_at_the_deadline(self):
-        """A reply slower than the deadline is abandoned at the deadline, whatever the socket timeout."""
-        backend, calls, urlopen = self.backend([("plan", 3)], deadline=0.5)
+        """A reply trickling past the deadline is cut at the deadline."""
+        backend, calls, urlopen = self.backend([TRICKLE], deadline=0.5)
         backend.min_request_seconds = 0.1
         started = time.monotonic()
         with urlopen, self.assertLogs("demo_app.assistant", "INFO"), self.assertRaises(RuntimeError):
@@ -500,18 +517,26 @@ class FallbackOpenRouterBackendTests(SimpleTestCase):
         self.assertEqual(calls, ["a:free"])
 
 
+TRICKLE = object()
+
+
 class FakeHTTPResponse:
     """A chat completions reply holding ``content``."""
 
     status = 200
 
     def __init__(self, content):
-        """Keep the reply text."""
-        self.body = json.dumps({"choices": [{"message": {"content": content}}], "model": "m"}).encode()
+        """Keep the reply text; TRICKLE sends one space every 0.1 s, endlessly."""
+        self.trickle = content is TRICKLE
+        self.body = b"" if self.trickle else json.dumps({"choices": [{"message": {"content": content}}]}).encode()
 
-    def read(self):
-        """Return the JSON body."""
-        return self.body
+    def read1(self, size):
+        """Return the next chunk of the JSON body."""
+        if self.trickle:
+            time.sleep(0.1)
+            return b" "
+        chunk, self.body = self.body[:size], self.body[size:]
+        return chunk
 
     def __enter__(self):
         """Use as a context manager."""

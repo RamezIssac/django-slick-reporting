@@ -332,6 +332,8 @@ python manage.py create_entries   # generates demo data
 python manage.py runserver
 ```
 
+With `DEBUG=False` the demo starts only with a `SECRET_KEY` environment variable.
+
 To try the **Ask the data** assistant, put an [OpenRouter](https://openrouter.ai) key in the
 `OPENROUTER_API_KEY` environment variable (a `demo_proj/.env` file works too). The demo asks free-tier models in
 turn, starting with `nvidia/nemotron-3.5-super-vl:free`; replace the list with the `ASK_THE_DATA_MODELS`

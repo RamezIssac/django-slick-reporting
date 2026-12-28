@@ -60,6 +60,13 @@ def complete(backend, prompt):
         raise AskFailed(502, error=BACKEND_FAILED_MESSAGE) from exc
 
 
+def answer_labels(columns):
+    """Map each column name to its label ("Sum value July 2026"); a label two columns share keeps its name too."""
+    labels = {column["name"]: str(column.get("verbose_name") or column["name"]) for column in columns}
+    shared = {label for label in labels.values() if list(labels.values()).count(label) > 1}
+    return {name: f"{label} ({name})" if label in shared else label for name, label in labels.items()}
+
+
 def llm_access_check(request):
     """Re-use the reporting access function if configured."""
     access_function = get_access_function()
@@ -163,12 +170,14 @@ class AskLLMView(View):
             raise AskFailed(400, error="Could not run the report.", report_config=report_config) from exc
 
     def answer(self, question, report_config, report_data, backend, plain_text):
-        """Stage 3: ask the LLM to answer from the report rows; the response keeps the columnar data."""
+        """Stage 3: ask the LLM to answer from the report rows, keyed by column label; the response keeps the data."""
+        labels = answer_labels(report_data["columns"])
+        rows = ReportGenerator.columns_to_rows(report_data["data"])
         reports_for_answer = [
             {
                 "config": report_config,
-                "data": ReportGenerator.columns_to_rows(report_data["data"]),
-                "columns": report_data["columns"],
+                "data": [{labels.get(name, name): value for name, value in row.items()} for row in rows],
+                "columns": list(labels.values()),
             }
         ]
         answer_response_text = complete(backend, answer_prompt(question, reports_for_answer, plain_text=plain_text))

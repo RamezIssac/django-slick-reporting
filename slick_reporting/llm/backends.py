@@ -8,6 +8,7 @@ from ``OPENROUTER_API_KEY`` or ``OPENAI_API_KEY`` in the environment.
 import json
 import logging
 import os
+import time
 from abc import ABC, abstractmethod
 
 from django.utils.module_loading import import_string
@@ -15,6 +16,16 @@ from django.utils.module_loading import import_string
 from ..app_settings import SLICK_REPORTING_SETTINGS
 
 logger = logging.getLogger(__name__)
+
+
+def read_within(response, deadline):
+    """Return the body of ``response``; raise TimeoutError past ``deadline`` (``time.monotonic()``), even trickling."""
+    body = bytearray()
+    while chunk := response.read1(65536):  # pragma: no mutate
+        body += chunk
+        if time.monotonic() > deadline:  # pragma: no mutate
+            raise TimeoutError("The language model's reply did not arrive within the timeout.")
+    return bytes(body)
 
 
 class LLMBackend(ABC):
@@ -144,8 +155,9 @@ class OpenAICompatibleBackend(LLMBackend):
             headers=headers,
         )
         timeout = self.options.get("timeout", 600)
+        deadline = time.monotonic() + timeout
         with urllib.request.urlopen(req, timeout=timeout) as response:
-            result = json.loads(response.read().decode("utf-8"))
+            result = json.loads(read_within(response, deadline).decode("utf-8"))  # pragma: no mutate
 
         message = result["choices"][0].get("message", {})
         content = message.get("content") or ""

@@ -7,7 +7,6 @@ import json
 import logging
 import secrets
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 from django.conf import settings
@@ -46,14 +45,16 @@ class FallbackOpenRouterBackend(OpenRouterBackend):
     OpenRouter backend that asks the next of ``models`` when one refuses or fails.
 
     One instance serves one question: ``max_requests`` and ``deadline`` (seconds) cap its requests across both stages.
+    ``answer_extra_payload`` replaces keys of ``extra_payload`` for the answer stage.
     """
 
     #: A model gets a request only with this many seconds left before the deadline.
     min_request_seconds = 5
 
-    def __init__(self, models, max_requests=4, deadline=60, **options):
+    def __init__(self, models, max_requests=4, deadline=45, answer_extra_payload=None, **options):
         """Start with the first model; ``options`` are the OpenRouterBackend options."""
         super().__init__(model=models[0], **options)
+        self.answer_extra_payload = dict(answer_extra_payload or {})
         self.models = list(models)
         self.max_requests = max_requests
         self.deadline = deadline
@@ -73,9 +74,9 @@ class FallbackOpenRouterBackend(OpenRouterBackend):
                 break
             self.model, self.requests = model, self.requests + 1
             self.models_tried.append(model)
-            self.options["timeout"] = seconds = min(self.request_timeout, remaining)
+            self.options["timeout"] = min(self.request_timeout, remaining)
             try:
-                text = self.complete_within(prompt, seconds)
+                text = super().complete(prompt)
             except Exception as exc:  # noqa: BLE001 - any refusal (429, 5xx, timeout) hands the question on
                 logger.info("Model %s did not answer: %s", model, exc)
                 last_error = exc
@@ -85,14 +86,6 @@ class FallbackOpenRouterBackend(OpenRouterBackend):
                 return text
             last_error = ValueError(f"{model} returned an empty answer")
         raise RuntimeError(f"No model answered within {self.requests} requests") from last_error
-
-    def complete_within(self, prompt, seconds):
-        """Ask the current model; raise TimeoutError after ``seconds`` of wall time, a trickling reply included."""
-        pool = ThreadPoolExecutor(max_workers=1)
-        try:
-            return pool.submit(super().complete, prompt).result(timeout=seconds)
-        finally:
-            pool.shutdown(wait=False)
 
 
 def models_label(backend):
@@ -142,6 +135,12 @@ class AskTheDataView(AskLLMView):
         """Keep the backend to log the models that answered."""
         self.backend = super().get_backend()
         return self.backend
+
+    def answer(self, question, report_config, report_data, backend, plain_text):
+        """Ask the answer stage with the backend's answer payload: a small reasoning budget in the demo."""
+        if getattr(backend, "answer_extra_payload", None):
+            backend.extra_payload = {**backend.extra_payload, **backend.answer_extra_payload}
+        return super().answer(question, report_config, report_data, backend, plain_text)
 
     def post(self, request, *args, **kwargs):
         """Reserve a log entry within the limits, answer, then complete the entry."""
