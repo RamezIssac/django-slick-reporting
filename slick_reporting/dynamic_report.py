@@ -384,34 +384,39 @@ class _SpecValidator:
             self.relations[relation_path] = field.related_model
         return True
 
+    def named_computation(self, report_model, column, key):
+        """Validate a computation named by string: one declared in columns, or a registered field and the
+        fields it requires; return it, or None after recording an error."""
+        if column in self.declared:
+            return self.declared[column]
+        if column not in field_registry.get_all_report_fields_names():
+            self.add_error(key, f"'{column}' is not named in columns or registered.", code="unknown_field")
+            return None
+        pending, seen = [field_registry.get_field_by_name(column)], set()
+        while pending:
+            klass = pending.pop()
+            seen.add(klass)
+            # A registered field may read its own model, which must pass the same checks.
+            own_queryset = getattr(klass, "queryset", None)
+            field_model = klass.report_model or (own_queryset.model if own_queryset is not None else report_model)
+            if field_model is not report_model and not self.check_model(field_model, key):
+                return None
+            if field_model is not report_model and field_model in self.scoped_models:
+                self.add_error(
+                    key,
+                    f"'{column}' reads {_label(field_model)}, which has a base queryset.",
+                    code="model_not_allowed",
+                )
+                return None
+            prefix = "" if field_model is report_model else None
+            self.resolve_path(field_model, klass.calculation_field, key, prefix)
+            pending.extend(required for required in klass._get_required_classes() if required not in seen)
+        return column
+
     def computation(self, report_model, column, key):
         """Validate a computation column; return a ComputationField class name or config dict."""
         if isinstance(column, str):
-            if column in self.declared:
-                return self.declared[column]
-            if column not in field_registry.get_all_report_fields_names():
-                self.add_error(key, f"'{column}' is not named in columns or registered.", code="unknown_field")
-                return None
-            pending, seen = [field_registry.get_field_by_name(column)], set()
-            while pending:
-                klass = pending.pop()
-                seen.add(klass)
-                # A registered field may read its own model, which must pass the same checks.
-                own_queryset = getattr(klass, "queryset", None)
-                field_model = klass.report_model or (own_queryset.model if own_queryset is not None else report_model)
-                if field_model is not report_model and not self.check_model(field_model, key):
-                    return None
-                if field_model is not report_model and field_model in self.scoped_models:
-                    self.add_error(
-                        key,
-                        f"'{column}' reads {_label(field_model)}, which has a base queryset.",
-                        code="model_not_allowed",
-                    )
-                    return None
-                prefix = "" if field_model is report_model else None
-                self.resolve_path(field_model, klass.calculation_field, key, prefix)
-                pending.extend(required for required in klass._get_required_classes() if required not in seen)
-            return column
+            return self.named_computation(report_model, column, key)
         if not isinstance(column, dict):
             self.add_error(key, f"Expected a computation object, got {column!r}.")
             return None
