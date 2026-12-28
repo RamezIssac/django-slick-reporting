@@ -1,12 +1,16 @@
 import json
 
 import datetime
+import pickle
 from unittest import mock
 
 from django.contrib.auth.models import Permission, User
 from django.db.models import CASCADE, Max, Min, OneToOneField, Sum
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
 from django.test import RequestFactory, TestCase, modify_settings
+from django.utils import translation
+from django.utils.functional import lazy
+from django.utils.translation import get_language
 
 from slick_reporting.fields import ComputationField
 from slick_reporting.dynamic_report import (
@@ -858,3 +862,132 @@ class DynamicReportNamedErrorsTest(BaseTestData, TestCase):
         with self.assertRaises(ValidationError) as caught:
             run_dynamic_report(spec, self.request, allowed_models=ALLOWED, max_time_series_periods=2)
         self.assertEqual(caught.exception.error_dict["time_series_pattern"][0].code, "too_many_periods")
+
+
+def _by_language(**titles):
+    """A lazy text that reads ``titles[language]``, English when the language has none."""
+    return lazy(lambda: titles.get(get_language(), titles["en"]), str)()
+
+
+class DynamicReportTitlesTest(BaseTestData, TestCase):
+    """A computation without a verbose_name is titled from its method and field, in the reader's language."""
+
+    def setUp(self):
+        """A request from the test user."""
+        self.request = RequestFactory().post("/mcp/")
+        self.request.user = self.user
+
+    def run_spec(self, spec, allowed_models=ALLOWED):
+        """Run ``spec`` on the sales, client and product models."""
+        return run_dynamic_report(spec, self.request, allowed_models=allowed_models)
+
+    def labels(self, report_model, columns, allowed_models=ALLOWED, **spec):
+        """The column titles of a report on ``report_model`` with ``columns``."""
+        response = self.run_spec({"report_model": report_model, "columns": columns, **spec}, allowed_models)
+        return [column["label"] for column in compact_response(response)["columns"]]
+
+    def test_each_method_names_the_field(self):
+        """Sum, Avg, Min and Max name the field, Min and Max of a date say earliest and latest, Count the rows."""
+        columns = [
+            {"method": "Sum", "field": "value"},
+            {"method": "Avg", "field": "value"},
+            {"method": "Min", "field": "price"},
+            {"method": "Max", "field": "price"},
+            {"method": "Min", "field": "doc_date"},
+            {"method": "Max", "field": "doc_date"},
+            {"method": "Count", "field": "id"},
+            {"method": "Count", "field": "client"},
+        ]
+        self.assertEqual(
+            self.labels("tests.SimpleSales", columns),
+            [
+                "Total value",
+                "Average value",
+                "Lowest price",
+                "Highest price",
+                "Earliest date",
+                "Latest date",
+                "Number of Sales",
+                "Number of Sales (client)",
+            ],
+        )
+
+    def test_a_relation_path_names_its_relations(self):
+        """Forward and reverse relations follow in brackets; past a reverse relation Count counts its rows."""
+        columns = [
+            {"method": "Min", "field": "client__name"},
+            {"method": "Max", "field": "client__contact__address"},
+        ]
+        allowed = [*ALLOWED, "tests.Contact"]
+        self.assertEqual(
+            self.labels("tests.SimpleSales", columns, allowed_models=allowed),
+            ["Lowest Name (client)", "Highest Name (client / contact)"],
+        )
+        reverse = [
+            {"method": "Sum", "field": "simplesales__value"},
+            {"method": "Count", "field": "simplesales__id"},
+            {"method": "Count", "field": "simplesales__product"},
+        ]
+        self.assertEqual(
+            self.labels("tests.Client", reverse),
+            ["Total value (Sale)", "Number of Sales", "Number of Sales (product)"],
+        )
+
+    def test_a_given_title_wins_and_an_empty_one_falls_back(self):
+        """A verbose_name in the spec is the title; an empty one gets the default."""
+        columns = [VALUE_SUM, {"method": "Sum", "field": "value", "name": "untitled", "verbose_name": ""}]
+        self.assertEqual(self.labels("tests.SimpleSales", columns), ["Sales", "Total value"])
+
+    def test_titles_follow_the_reader_language(self):
+        """A title read later, or after a pickle round trip, is in the language active at reading."""
+        value = mock.patch.object(
+            SimpleSales._meta.get_field("value"), "verbose_name", _by_language(en="value", ar="القيمة")
+        )
+        plural = mock.patch.object(SimpleSales._meta, "verbose_name_plural", _by_language(en="Sales", ar="المبيعات"))
+        spec = {
+            "report_model": "tests.SimpleSales",
+            "columns": [{"method": "Sum", "field": "value"}, {"method": "Count", "field": "id"}],
+        }
+        with value, plural:
+            with translation.override("en"):
+                titles = [column["verbose_name"] for column in self.run_spec(spec)["columns"]]
+                self.assertEqual([str(title) for title in titles], ["Total value", "Number of Sales"])
+            with translation.override("ar"):
+                self.assertEqual([str(title) for title in titles], ["إجمالي القيمة", "عدد المبيعات"])
+        spec = {"report_model": "tests.SimpleSales", "columns": [{"method": "Avg", "field": "price"}]}
+        title = pickle.loads(pickle.dumps(self.run_spec(spec)["columns"][0]["verbose_name"]))
+        with translation.override("ar"):
+            self.assertEqual(str(title), "متوسط price")
+        with translation.override("de"):
+            self.assertEqual(str(title), "Durchschnitt price")
+
+    def test_time_series_and_crosstab_columns_carry_the_title(self):
+        """Period and crosstab headings start with the default title, also for a column named by reference."""
+        total = {"method": "Sum", "field": "value"}
+        series = {
+            "date_field": "doc_date",
+            "start_date": f"{year}-01-01",
+            "end_date": f"{year}-02-28",
+            "time_series_pattern": "monthly",
+        }
+        self.assertEqual(
+            self.labels("tests.SimpleSales", [], time_series_columns=[total], **series),
+            [f"Total value January {year}", f"Total value February {year}"],
+        )
+        with translation.override("ar"):
+            self.assertEqual(
+                self.labels("tests.SimpleSales", [], time_series_columns=[total], **series)[0],
+                f"إجمالي value يناير {year}",
+            )
+        crosstab = {"group_by": "product", "crosstab_field": "client"}
+        by_name = self.labels("tests.SimpleSales", ["name", total], crosstab_columns=["sum__value"], **crosstab)
+        self.assertEqual(
+            by_name, ["Name", "Total value", "Total value Client 1", "Total value Client 2", "Total value Client 3"]
+        )
+        self.assertEqual(
+            by_name[2:], self.labels("tests.SimpleSales", ["name"], crosstab_columns=[total], **crosstab)[1:]
+        )
+
+    def test_a_computation_built_in_python_keeps_its_title(self):
+        """ComputationField.create keeps its 'Sum value' title."""
+        self.assertEqual(ComputationField.create(Sum, "value", name="titles_sum_value").verbose_name, "Sum value")

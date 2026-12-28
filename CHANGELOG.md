@@ -142,6 +142,14 @@ All notable changes to this project will be documented in this file.
 - **Exporting to PDF docs**: the export docs replace the placeholder ``export_pdf`` with a working
   WeasyPrint recipe, ``demo_proj/demo_app/pdf_export.py``, which the demo's Custom Export Report uses.
   WeasyPrint is a demo requirement only.
+- **A dynamic report column without a title is named from its method and the field's verbose name, translated.**
+  ``{"method": "Sum", "field": "value"}`` was headed "Sum value" in every language; it is now "Total value", and
+  "إجمالي القيمة" for an Arabic reader. ``Count`` reads "Number of sales", ``Avg`` "Average", ``Min`` / ``Max``
+  "Lowest" / "Highest" ("Earliest" / "Latest" on a date), and the relations of a path follow in brackets:
+  "Total value (order)". The title is lazy and follows the language of each reader. This changes the table, chart,
+  time series and crosstab headings of ``run_dynamic_report`` and of assistant answers whose plan gives no
+  ``verbose_name``; a ``verbose_name`` in the spec still wins. Report classes written in Python, and
+  ``ComputationField.create()``, keep "Sum value".
 
 ### Fixed
 

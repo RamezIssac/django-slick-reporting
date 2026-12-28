@@ -18,6 +18,8 @@ from django.core.exceptions import (
     ValidationError,
 )
 from django.db.models import CharField, DateField, ForeignKey, IntegerField, Model, Q, QuerySet, TextField
+from django.utils.text import format_lazy
+from django.utils.translation import gettext_lazy as _
 
 from .app_settings import get_end_date, get_start_date
 from .fields import ComputationField
@@ -67,6 +69,13 @@ SUMMABLE_METHODS = {"Sum", "Count"}
 NUMERIC_ONLY_METHODS = {"Sum", "Avg"}
 VALUE_FIELDS = (DateField, CharField, TextField)
 COLUMN_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+TITLES = {
+    "Sum": _("Total {field}"),
+    "Avg": _("Average {field}"),
+    "Min": _("Lowest {field}"),
+    "Max": _("Highest {field}"),
+}
+DATE_TITLES = {**TITLES, "Min": _("Earliest {field}"), "Max": _("Latest {field}")}
 
 _computation_schema = {
     "type": "object",
@@ -205,6 +214,33 @@ def _value_type(method, field, path):
     if not isinstance(field, VALUE_FIELDS):
         return None, f"{method} needs a number, date or text field; '{path}' is a {field_type}."
     return field_type, None
+
+
+def _computation_title(report_model, method, path):
+    """Return the lazy title of ``method`` over ``path`` on a validated path: 'Total value', 'Number of sales'.
+    The relations on the path, or the counted field, follow in brackets: 'Total value (order)'."""
+    model = rows_model = report_model
+    *relation_names, field_name = path.split("__")
+    relations = []
+    for name in relation_names:
+        relation = model._meta.get_field(name)
+        model = relation.related_model
+        if method == "Count" and (relation.one_to_many or relation.many_to_many):
+            # Past a to-many relation, Count counts that model's rows.
+            rows_model, relations = model, []
+        else:
+            relations.append(getattr(relation, "verbose_name", None) or model._meta.verbose_name)
+    field = model._meta.get_field(field_name)
+    if method == "Count":
+        title = format_lazy(_("Number of {rows}"), rows=rows_model._meta.verbose_name_plural)
+        if not (field.primary_key and model is rows_model):
+            relations.append(field.verbose_name)
+    else:
+        templates = DATE_TITLES if isinstance(field, DateField) else TITLES
+        title = format_lazy(templates[method], field=field.verbose_name)
+    if not relations:
+        return title
+    return format_lazy("{} ({})", title, format_lazy(" / ".join(["{}"] * len(relations)), *relations))
 
 
 def _series_periods(start_date, end_date, pattern, cap):
@@ -398,7 +434,13 @@ class _SpecValidator:
         if not isinstance(name, str) or not COLUMN_NAME_PATTERN.match(name):
             self.add_error(key, f"Column name {name!r} must be a Python identifier.")
             return None
-        return {**column, "name": name, "is_summable": method in SUMMABLE_METHODS, "type": value_type}
+        return {
+            **column,
+            "name": name,
+            "verbose_name": column.get("verbose_name") or _computation_title(report_model, method, column["field"]),
+            "is_summable": method in SUMMABLE_METHODS,
+            "type": value_type,
+        }
 
     def computations(self, report_model, key, required=False):
         columns = self.spec.get(key) or []

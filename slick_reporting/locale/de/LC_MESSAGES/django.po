@@ -264,3 +264,38 @@ msgstr "Teilen"
 #: views.py:531
 msgid "Unknown parameter."
 msgstr "Unbekannter Parameter."
+
+#: dynamic_report.py:73
+#, python-brace-format
+msgid "Total {field}"
+msgstr "Summe {field}"
+
+#: dynamic_report.py:74
+#, python-brace-format
+msgid "Average {field}"
+msgstr "Durchschnitt {field}"
+
+#: dynamic_report.py:75
+#, python-brace-format
+msgid "Lowest {field}"
+msgstr "Minimum {field}"
+
+#: dynamic_report.py:76
+#, python-brace-format
+msgid "Highest {field}"
+msgstr "Maximum {field}"
+
+#: dynamic_report.py:78
+#, python-brace-format
+msgid "Earliest {field}"
+msgstr "Minimum {field}"
+
+#: dynamic_report.py:78
+#, python-brace-format
+msgid "Latest {field}"
+msgstr "Maximum {field}"
+
+#: dynamic_report.py:235
+#, python-brace-format
+msgid "Number of {rows}"
+msgstr "Anzahl {rows}"
