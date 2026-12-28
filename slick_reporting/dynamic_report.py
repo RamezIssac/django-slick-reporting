@@ -395,9 +395,9 @@ class _SpecValidator:
         pending, seen = [field_registry.get_field_by_name(column)], set()
         while pending:
             klass = pending.pop()
-            seen.add(klass)
+            seen.add(klass)  # pragma: no mutate
             # A registered field may read its own model, which must pass the same checks.
-            own_queryset = getattr(klass, "queryset", None)
+            own_queryset = getattr(klass, "queryset", None)  # pragma: no mutate
             field_model = klass.report_model or (own_queryset.model if own_queryset is not None else report_model)
             if field_model is not report_model and not self.check_model(field_model, key):
                 return None

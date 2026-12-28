@@ -522,6 +522,29 @@ class SalesWithClientCount(ComputationField):
     calculation_method = Count
 
 
+class FlaggedClientCount(ComputationField):
+    """A registered count on another model through its client relation."""
+
+    name = "__flagged_client_count__"
+    report_model = SalesWithFlag
+    calculation_field = "client__id"
+    calculation_method = Count
+
+
+class MissingPathTotal(ComputationField):
+    """A registered total on a field the report model does not have."""
+
+    name = "__missing_path_total__"
+    calculation_field = "missing"
+
+
+class NeedsFlaggedTotal(ComputationField):
+    """A registered total that requires a field reading another model."""
+
+    name = "__needs_flagged_total__"
+    requires = [FlaggedSalesTotal]
+
+
 class DynamicReportEdgeCasesTest(BaseTestData, TestCase):
     def setUp(self):
         self.request = RequestFactory().get("/")
@@ -603,6 +626,23 @@ class DynamicReportEdgeCasesTest(BaseTestData, TestCase):
         scoped = {Client: Client.objects.exclude(pk=self.client3.pk)}
         response = run_dynamic_report(spec, self.request, allowed_models=ALLOWED, base_querysets=scoped)
         self.assertEqual(compact_response(response)["rows"], [["6"]])
+
+    def test_registered_field_paths_and_requirements_are_checked(self):
+        """A registered field's own path, a path on another model into a scoped one, and its requires are checked."""
+        for field in (FlaggedSalesTotal, FlaggedClientCount, MissingPathTotal, NeedsFlaggedTotal):
+            field_registry.register(field)
+            self.addCleanup(field_registry.unregister, field)
+        spec = {"report_model": "tests.SimpleSales", "columns": ["__missing_path_total__"]}
+        self.assert_spec_error(spec, "columns", "unknown_field")
+        self.assert_spec_error({**spec, "columns": ["__needs_flagged_total__"]}, "columns", "model_not_allowed")
+        with self.assertRaises(ValidationError) as caught:
+            run_dynamic_report(
+                {**spec, "columns": ["__flagged_client_count__"]},
+                self.request,
+                allowed_models=[*ALLOWED, "tests.SalesWithFlag"],
+                base_querysets={Client: Client.objects.exclude(pk=self.client3.pk)},
+            )
+        self.assertEqual([error.code for error in caught.exception.error_dict["columns"]], ["model_not_allowed"])
 
     def test_computed_column_cap(self):
         spec = {
