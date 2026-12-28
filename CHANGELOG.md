@@ -132,8 +132,8 @@ All notable changes to this project will be documented in this file.
   - A failing language model answers 502 with one plain sentence; error responses no longer carry the model's raw
     text.
 - **``OPENROUTER_DEFAULT_MODEL`` is ``nvidia/nemotron-3.5-super-vl:free``.** The old default, ``nex-agi/nex-n2.5-mini:free``, is gone
-  from OpenRouter. With ``"extra_payload": {"reasoning": {"effort": "none"}}`` it answered the demo questions in 4 to 16
-  seconds, 41 to 128 without.
+  from OpenRouter. On the demo questions it got 10 of 10 right in 41 to 128 seconds, and 7 of 10 in 4 to 16 seconds
+  with ``"extra_payload": {"reasoning": {"effort": "none"}}``.
 - **Django 4.2 or later is required** (``install_requires`` said ``django>=2.2``; the classifiers and CI already
   start at 4.2). The CSV export uses ``django.utils.http.content_disposition_header()``, new in Django 4.2.
 - **Dependencies**: `pytz` is no longer installed (nothing imports it). The TOON prompt serializer's

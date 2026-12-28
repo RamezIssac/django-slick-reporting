@@ -214,7 +214,7 @@ SLICK_REPORTING_SETTINGS = {
         "timeout": 30,
         "max_requests": ASK_THE_DATA["MAX_REQUESTS"],
         "deadline": ASK_THE_DATA["DEADLINE"],
-        # Reasoning off: 4 to 25 seconds a question on the demo data, 41 to 143 with it on (2026-12-28).
+        # Reasoning off: 7 of 10 demo questions right in 4 to 16 seconds; on: 10 of 10 in 41 to 128 (2026-12-28).
         "extra_payload": {"reasoning": {"effort": "none"}},
     },
     # The only models the assistant reads, with the visitor's view permission.
