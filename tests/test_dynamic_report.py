@@ -1028,6 +1028,7 @@ class DynamicReportTitlesTest(BaseTestData, TestCase):
             {"method": "Sum", "field": "transfers_out__quantity"},
             {"method": "Sum", "field": "transfers_in__quantity"},
             {"method": "Count", "field": "transfers_in__id"},
+            {"method": "Count", "field": "simplesales__product__id"},
         ]
         self.assertEqual(
             self.labels("tests.Client", transfers, allowed_models=[*ALLOWED, "tests.ClientTransfer"]),
@@ -1035,6 +1036,7 @@ class DynamicReportTitlesTest(BaseTestData, TestCase):
                 "Total quantity (Transfer from client)",
                 "Total quantity (Transfer to client)",
                 "Number of Transfers (Transfer to client)",
+                "Number of Sales (product / ID)",
             ],
         )
 
