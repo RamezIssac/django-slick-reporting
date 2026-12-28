@@ -20,6 +20,24 @@ The assistant runs in two stages:
    called a second time with the report data to produce a concise answer,
    reasoning, and one or more "proofs".
 
+Which data the assistant reads
+------------------------------
+
+The assistant reads the models listed in ``LLM_CATALOG_MODELS`` and nothing else. The planned report runs through
+:func:`slick_reporting.dynamic_report.run_dynamic_report` as the logged-in user: the model, every field path, relation
+and filter must stay inside the list, and the user needs the view (or change) permission on each model it touches.
+``auth`` and ``sessions`` models are never read. The prompt shows the language model only the listed models the user
+may view.
+
+.. code-block:: python
+
+    SLICK_REPORTING_SETTINGS = {
+        "LLM_CATALOG_MODELS": ["myapp.Client", "myapp.Product", "myapp.SalesTransaction"],
+    }
+
+Note: list the reporting models and leave out models that hold personal or internal data, because the list is the
+whole reach of the assistant.
+
 Both the planning and answer stages can exchange data as **JSON** or
 **plain text**. JSON is the default; plain text is useful for smaller/local
 models that struggle with strict JSON formatting.
@@ -109,9 +127,9 @@ Any other OpenAI-compatible provider
             "temperature": 0.2,
         },
         "LLM_CATALOG_MODELS": [
-            # Optional. Restrict which models the assistant can see.
-            # "myapp.Client",
-            # "myapp.SalesTransaction",
+            # Required: the models the assistant reads.
+            "myapp.Client",
+            "myapp.SalesTransaction",
         ],
     }
 
@@ -135,7 +153,8 @@ The ask endpoint is exposed at ``/dashboard/ask/`` by default and accepts a
 POST body of ``{"question": "..."}``.
 
 You can also build the endpoint behind your own access check; the assistant
-reuses ``SLICK_REPORTING_SETTINGS["REPORT_VIEW_ACCESS_FUNCTION"]``.
+reuses ``SLICK_REPORTING_SETTINGS["REPORT_VIEW_ACCESS_FUNCTION"]`` and then the
+user's view permissions on the listed models.
 
 Plain-text mode
 ---------------
@@ -218,6 +237,7 @@ raw assistant content.
 .. code-block:: python
 
     from slick_reporting.llm.backends import LLMBackend
+
 
     class MyBackend(LLMBackend):
         def complete(self, prompt: str) -> str:

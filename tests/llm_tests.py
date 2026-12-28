@@ -1,10 +1,14 @@
 import json
 import os
+from typing import ClassVar
 from unittest.mock import patch
 
-from django.test import TestCase, override_settings
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path, include
 
+from slick_reporting.llm import prompts
 from slick_reporting.llm.backends import (
     OPENROUTER_DEFAULT_MODEL,
     EchoBackend,
@@ -21,21 +25,139 @@ from slick_reporting.llm.executor import (
     prepare_filters,
     run_llm_report_config,
 )
-from slick_reporting.llm.introspection import build_reporting_catalog, resolve_aggregation_method
+from slick_reporting.llm.introspection import build_reporting_catalog, get_catalog_models, resolve_aggregation_method
 from tests.tests import BaseTestData, columnar_to_rows, year
 from tests.models import Client, Product, SimpleSales
+
+#: The assistant's models in these tests; Client is left out where a test needs a model outside the list.
+ASSISTANT_MODELS = ["tests.SimpleSales", "tests.Client", "tests.Product"]
+ASSISTANT_SETTINGS = {"LLM_CATALOG_MODELS": ASSISTANT_MODELS}
+
+
+def superuser_request():
+    """A request whose user is an unsaved active superuser."""
+    request = RequestFactory().post("/dashboard/ask/")
+    request.user = get_user_model()(is_superuser=True)
+    return request
 
 
 class CatalogTests(TestCase):
     databases = "__all__"
 
     def test_catalog_contains_simplesales(self):
-        catalog = build_reporting_catalog(extra_models=["tests.SimpleSales"])
+        catalog = build_reporting_catalog(superuser_request(), models=["tests.SimpleSales"])
         model_ids = [m["identifier"] for m in catalog["models"]]
-        self.assertIn("tests.SimpleSales", model_ids)
-        simplesales = next(m for m in catalog["models"] if m["identifier"] == "tests.SimpleSales")
+        self.assertEqual(model_ids, ["tests.SimpleSales"])
+        simplesales = catalog["models"][0]
         self.assertTrue(any(f["name"] == "value" and f["is_numeric"] for f in simplesales["fields"]))
         self.assertTrue(any(f["name"] == "doc_date" and f["is_date"] for f in simplesales["fields"]))
+        # Relations to models outside the list, and the ids of other models, stay out of the prompt.
+        self.assertFalse(any(f["name"] == "client" for f in simplesales["fields"]))
+        self.assertEqual(list(catalog["model_id_map"]), ["tests.SimpleSales"])
+
+    @override_settings(SLICK_REPORTING_SETTINGS=ASSISTANT_SETTINGS)
+    def test_catalog_reads_llm_catalog_models(self):
+        catalog = build_reporting_catalog(superuser_request())
+        self.assertEqual(sorted(m["identifier"] for m in catalog["models"]), sorted(ASSISTANT_MODELS))
+
+    @override_settings(SLICK_REPORTING_SETTINGS={"LLM_CATALOG_MODELS": ["tests.models.Client"]})
+    def test_settings_may_name_a_model_by_dotted_path(self):
+        self.assertEqual(get_catalog_models(), [Client])
+
+    def test_catalog_without_a_list_fails_closed(self):
+        with self.assertRaisesMessage(ImproperlyConfigured, "LLM_CATALOG_MODELS"):
+            build_reporting_catalog(superuser_request())
+
+    @override_settings(SLICK_REPORTING_SETTINGS={"LLM_CATALOG_MODELS": ["tests.Nothing"]})
+    def test_unknown_listed_model_fails_closed(self):
+        with self.assertRaisesMessage(ImproperlyConfigured, "tests.Nothing"):
+            get_catalog_models()
+
+    @override_settings(SLICK_REPORTING_SETTINGS=ASSISTANT_SETTINGS)
+    def test_catalog_lists_only_models_the_user_may_view(self):
+        request = RequestFactory().post("/dashboard/ask/")
+        request.user = get_user_model().objects.create_user("viewer", password="x")
+        self.assertEqual(build_reporting_catalog(request)["models"], [])
+
+
+@override_settings(SLICK_REPORTING_SETTINGS={"LLM_CATALOG_MODELS": ["tests.SimpleSales", "tests.Product"]})
+class ExecutorListedModelsTests(BaseTestData, TestCase):
+    """The executor reads the listed models the user may view, whatever the language model answers."""
+
+    databases = "__all__"
+
+    def run_config(self, **config):
+        base = {"report_model": "tests.SimpleSales", "group_by": "product", "columns": ["name"]}
+        return run_llm_report_config({**base, **config}, superuser_request())
+
+    def assert_refused(self, error_key, **config):
+        with self.assertRaises(ValidationError) as caught:
+            self.run_config(**config)
+        self.assertIn(error_key, caught.exception.message_dict)
+
+    def test_model_outside_the_list(self):
+        self.assert_refused("report_model", report_model="tests.Client", group_by="name", columns=["email"])
+
+    def test_auth_user_is_refused(self):
+        self.assert_refused("report_model", report_model="auth.User", group_by="username", columns=["email"])
+
+    def test_dotted_import_path_is_not_imported(self):
+        for dotted in ("django.contrib.auth.models.User", "tests.models.SimpleSales", "os.system"):
+            with self.subTest(dotted=dotted):
+                self.assert_refused("report_model", report_model=dotted)
+
+    def test_relation_into_a_model_outside_the_list(self):
+        self.assert_refused("group_by", group_by="client__email")
+        self.assert_refused("group_by", group_by="client", columns=["name", "email"])
+        self.assert_refused("columns", columns=["name", {"method": "Max", "field": "client__email", "name": "mail"}])
+        self.assert_refused(
+            "crosstab_field",
+            crosstab_field="client__name",
+            crosstab_columns=[{"method": "Sum", "field": "value", "name": "value__sum"}],
+        )
+
+    def test_filters_over_a_relation_outside_the_list(self):
+        self.assert_refused("filters", filters={"client__email__icontains": "@"})
+        self.assert_refused("filters", filters={"client__name__startswith": "a"})
+        self.assert_refused("filters", filters={"content_type__model": "user"})
+
+    def test_user_without_the_view_right(self):
+        request = RequestFactory().post("/dashboard/ask/")
+        request.user = self.limited_user
+        with self.assertRaises(PermissionDenied):
+            run_llm_report_config({"report_model": "tests.SimpleSales", "group_by": "product"}, request)
+
+    def test_explicit_allowed_models_replace_the_setting(self):
+        with self.assertRaises(ValidationError) as caught:
+            run_llm_report_config(
+                {"report_model": "tests.SimpleSales", "group_by": "product"},
+                superuser_request(),
+                allowed_models=["tests.SimpleSales"],
+            )
+        self.assertIn("group_by", caught.exception.message_dict)
+
+    def test_a_config_that_is_not_an_object_is_refused(self):
+        with self.assertRaises(ValidationError):
+            run_llm_report_config(["tests.SimpleSales"], superuser_request())
+
+    def test_language_model_noise_is_dropped(self):
+        noisy = {"method": "Sum", "field": "value", "name": "value__sum", "is_summable": True, "verbose_name": None}
+        response = self.run_config(
+            thinking="unknown key",
+            crosstab_compute_remainder=None,
+            columns=["product", "product__name", dict(noisy)],
+            time_series_pattern="monthly",
+            date_field="doc_date",
+            time_series_columns=[dict(noisy)],
+            crosstab_field="flag",
+            crosstab_columns=[dict(noisy, name="flag_value")],
+        )
+        self.assertEqual(response["columns"][0]["name"], "name")
+        self.assertIn("value__sum", response["data"])
+
+    def test_listed_model_runs(self):
+        response = self.run_config(columns=["name", {"method": "Sum", "field": "value", "name": "value__sum"}])
+        self.assertIn("Product 1", response["data"]["name"])
 
 
 class ExecutorUnitTests(TestCase):
@@ -96,16 +218,9 @@ class ExecutorUnitTests(TestCase):
         self.assertEqual(kw_filters["product_id__in"], [product.pk])
 
     def test_normalize_columns_bare_fk_group_by(self):
-        # Bare-FK group_by re-points at the related model, so echo the relation
-        # name to its display field "name".
-        self.assertEqual(
-            _normalize_llm_columns(["product", "value"], "product"),
-            ["name", "value"],
-        )
-        self.assertEqual(
-            _normalize_llm_columns(["product__name", "value"], "product"),
-            ["name", "value"],
-        )
+        # Bare-FK group_by reads columns on the related model and adds its label column, so the echo goes.
+        self.assertEqual(_normalize_llm_columns(["product", "sku"], "product"), ["sku"])
+        self.assertEqual(_normalize_llm_columns(["product__name", "name"], "product"), ["name"])
 
     def test_normalize_columns_fk_path_group_by_kept(self):
         # FK-path group_by (client__country) stays on the report model, so the
@@ -167,6 +282,7 @@ PROOF_KEY_NUMBERS: Total: 100; Count: 5
         self.assertEqual(answer["proofs"][0]["key_numbers"], {"Total": 100, "Count": 5})
 
 
+@override_settings(SLICK_REPORTING_SETTINGS=ASSISTANT_SETTINGS)
 class ReportConfigExecutionTests(BaseTestData, TestCase):
     databases = "__all__"
 
@@ -183,8 +299,8 @@ class ReportConfigExecutionTests(BaseTestData, TestCase):
             ],
             "filters": {"product_id__in": [self.product1.pk]},
         }
-        response = run_llm_report_config(config)
-        self.assertEqual(response["report_slug"], "llm_report")
+        response = run_llm_report_config(config, superuser_request())
+        self.assertEqual(response["report_slug"], "dynamic_report")
         names = [row["name"] for row in columnar_to_rows(response["data"])]
         self.assertIn("Product 1", names)
 
@@ -199,7 +315,7 @@ class ReportConfigExecutionTests(BaseTestData, TestCase):
             "time_series_pattern": "monthly",
             "time_series_columns": [{"method": "Sum", "field": "value", "name": "value__sum"}],
         }
-        response = run_llm_report_config(config)
+        response = run_llm_report_config(config, superuser_request())
         self.assertTrue(response["data"])
         self.assertTrue(response["metadata"]["time_series_column_names"])
 
@@ -218,7 +334,7 @@ class ReportConfigExecutionTests(BaseTestData, TestCase):
             "crosstab_columns": None,
             "filters": {},
         }
-        response = run_llm_report_config(config)
+        response = run_llm_report_config(config, superuser_request())
         self.assertTrue(response["data"])
 
     def test_run_llm_report_config_fk_path_group_by_and_column(self):
@@ -235,7 +351,7 @@ class ReportConfigExecutionTests(BaseTestData, TestCase):
                 {"method": "Sum", "field": "value", "name": "value__sum"},
             ],
         }
-        response = run_llm_report_config(config)
+        response = run_llm_report_config(config, superuser_request())
         names = [row["client__name"] for row in columnar_to_rows(response["data"])]
         self.assertIn(self.client1.name, names)
 
@@ -392,7 +508,7 @@ class BackendTests(TestCase):
         self.assertEqual(backend.model, "some/model:free")
 
 
-@override_settings(ROOT_URLCONF="tests.llm_tests")
+@override_settings(ROOT_URLCONF="tests.llm_tests", SLICK_REPORTING_SETTINGS=ASSISTANT_SETTINGS)
 class AskLLMViewTests(BaseTestData, TestCase):
     databases = "__all__"
 
@@ -419,6 +535,7 @@ class AskLLMViewTests(BaseTestData, TestCase):
         SLICK_REPORTING_SETTINGS={
             "LLM_BACKEND": "tests.llm_tests.FakeBackend",
             "LLM_BACKEND_OPTIONS": {},
+            "LLM_CATALOG_MODELS": ASSISTANT_MODELS,
             "JQUERY_URL": "https://code.jquery.com/jquery-3.7.0.min.js",
         }
     )
@@ -458,6 +575,167 @@ class AskLLMViewTests(BaseTestData, TestCase):
         self.assertIn("report_data", data)
         self.assertEqual(data["report_config"]["report_model"], "tests.SimpleSales")
 
+    def ask(self, backend):
+        """POST a question with ``backend`` answering both stages."""
+        with patch("slick_reporting.llm.views.get_llm_backend", return_value=backend):
+            return self.client.post(self.url, data=json.dumps({"question": "q"}), content_type="application/json")
+
+    def test_plan_on_a_model_outside_the_list_returns_no_rows(self):
+        plan = {"report": {"report_model": "auth.User", "group_by": "username", "columns": ["email"]}}
+        response = self.ask(self._mock_backend_response(plan, {"answer": "users"}))
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("report_data", response.json())
+        self.assertNotIn(self.user.username, response.content.decode())
+
+    @override_settings(
+        SLICK_REPORTING_SETTINGS={**ASSISTANT_SETTINGS, "REPORT_VIEW_ACCESS_FUNCTION": lambda view, request=None: True}
+    )
+    def test_user_without_view_rights_is_refused_before_the_language_model(self):
+        self.client.force_login(self.limited_user)
+        backend = self._mock_backend_response({}, {})
+        backend._calls.clear()
+        response = self.ask(backend)
+        self.assertEqual((response.status_code, response.json()), (403, {"error": "Forbidden"}))
+        self.assertEqual(backend._calls, [])
+
+    def test_refusal_names_the_spec_key(self):
+        plan = {"report": {"report_model": "auth.User", "group_by": "username"}}
+        body = self.ask(self._mock_backend_response(plan, {})).json()
+        self.assertTrue(body["error"].startswith("report_model: Model auth.User is not available"), body)
+        self.assertEqual(body["report_config"], plan["report"])
+
+    def test_refusal_lists_every_message(self):
+        plan = {"report": {"report_model": "tests.SimpleSales", "group_by": "nope", "filters": {"a": 1, "b": 2}}}
+        error = self.ask(self._mock_backend_response(plan, {})).json()["error"]
+        self.assertEqual(
+            error,
+            "filters: Unknown field 'a' on tests.SimpleSales (in 'a'). Unknown field 'b' on tests.SimpleSales (in 'b')."
+            " group_by: Unknown field 'nope' on tests.SimpleSales (in 'nope').",
+        )
+
+    SALES_PLAN: ClassVar[dict] = {
+        "report": {
+            "report_model": "tests.SimpleSales",
+            "group_by": "product",
+            "columns": ["name", {"method": "Sum", "field": "value", "name": "value__sum"}],
+        }
+    }
+
+    def recording_backend(self, plan_text, answer_text):
+        """A backend that answers the plan and the answer prompt with the given texts and keeps the prompts."""
+        calls = []
+
+        class Backend:
+            def complete(self, prompt):
+                calls.append(prompt)
+                return plan_text if "Available catalog" in prompt else answer_text
+
+        return Backend(), calls
+
+    def test_full_response(self):
+        proofs = [{"title": "T"}]
+        backend, calls = self.recording_backend(
+            json.dumps(self.SALES_PLAN), json.dumps({"reasoning": "R", "proofs": proofs})
+        )
+        with patch("slick_reporting.llm.views.get_llm_backend", return_value=backend):
+            response = self.client.post(
+                self.url, data=json.dumps({"question": "Sales per product?"}), content_type="application/json"
+            )
+        data = response.json()
+        self.assertEqual(
+            {key: data[key] for key in ("answer", "reasoning", "proofs", "report_config")},
+            {"answer": "", "reasoning": "R", "proofs": proofs, "report_config": self.SALES_PLAN["report"]},
+        )
+        self.assertIn("Product 1", data["report_data"]["data"]["name"])
+        self.assertIsInstance(data["duration"], float)
+        self.assertTrue(0 <= data["duration"] < 60)
+        self.assertEqual(data["duration"], round(data["duration"], 3))
+        self.assertTrue(calls[0].startswith(prompts.PLAN_SYSTEM_PROMPT))
+        self.assertTrue(calls[1].startswith(prompts.ANSWER_SYSTEM_PROMPT))
+        self.assertTrue(all("User question: Sales per product?" in call for call in calls))
+        self.assertIn('"report_model": "tests.SimpleSales"', calls[1])
+
+    @override_settings(SLICK_REPORTING_SETTINGS={**ASSISTANT_SETTINGS, "LLM_PLAIN_TEXT_RESPONSE": True})
+    def test_plain_text_mode(self):
+        plan = "REPORT_MODEL: tests.SimpleSales\nGROUP_BY: product\nCOLUMNS: name, Sum(value)"
+        backend, calls = self.recording_backend(plan, "ANSWER: plain\nREASONING: summed")
+        data = self.ask(backend).json()
+        self.assertEqual((data["answer"], data["reasoning"]), ("plain", "summed"))
+        self.assertTrue(calls[0].startswith(prompts.PLAN_PLAIN_TEXT_SYSTEM_PROMPT))
+        self.assertTrue(calls[1].startswith(prompts.ANSWER_PLAIN_TEXT_SYSTEM_PROMPT))
+
+    @override_settings(
+        SLICK_REPORTING_SETTINGS={**ASSISTANT_SETTINGS, "REPORT_VIEW_ACCESS_FUNCTION": lambda view, request=None: True}
+    )
+    def test_report_reaching_a_model_the_user_may_not_view(self):
+        from django.contrib.auth.models import Permission
+
+        self.limited_user.user_permissions.add(Permission.objects.get(codename="view_simplesales"))
+        self.client.force_login(self.limited_user)
+        response = self.ask(self._mock_backend_response(self.SALES_PLAN, {}))
+        self.assertEqual((response.status_code, response.json()), (403, {"error": "Forbidden"}))
+
+    def test_unreadable_plan(self):
+        class TextBackend:
+            def complete(self, prompt):
+                return "not json"
+
+        response = self.ask(TextBackend())
+        self.assertEqual((response.status_code, response.json()), (502, {"error": "Could not parse LLM plan response"}))
+
+    def test_plan_without_a_report_returns_the_thinking(self):
+        response = self.ask(self._mock_backend_response({"thinking": "no data for that", "report": None}, {}))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["thinking"], "no data for that")
+        response = self.ask(self._mock_backend_response({"report": None}, {}))
+        self.assertEqual(
+            response.json(), {"error": "The assistant could not build a report for this question", "thinking": ""}
+        )
+
+    def test_unexpected_report_error_hides_its_text(self):
+        plan = {"report": {"report_model": "tests.SimpleSales", "group_by": "product"}}
+        with patch("slick_reporting.llm.views.run_llm_report_config", side_effect=RuntimeError("SQL secret")):
+            with self.assertLogs("slick_reporting.llm.views", "ERROR"):
+                response = self.ask(self._mock_backend_response(plan, {}))
+        self.assertEqual(
+            (response.status_code, response.json()),
+            (400, {"error": "Could not run the report.", "report_config": plan["report"]}),
+        )
+
+    def test_unreadable_answer(self):
+        plan = {"report": {"report_model": "tests.SimpleSales", "group_by": "product"}}
+
+        class Backend:
+            def complete(self, prompt):
+                return json.dumps(plan) if "Available catalog" in prompt else "[1]"
+
+        response = self.ask(Backend())
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(
+            (data["answer"], data["reasoning"], data["proofs"]),
+            ("The assistant returned an unreadable answer.", "", []),
+        )
+
+    def test_backend_failure_reads_as_one_plain_sentence(self):
+        class FailingBackend:
+            def complete(self, prompt):
+                raise RuntimeError("HTTP Error 429: provider says rate limited upstream")
+
+        with self.assertLogs("slick_reporting.llm.views", "ERROR"):
+            response = self.ask(FailingBackend())
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn("429", response.json()["error"])
+
+    @override_settings(SLICK_REPORTING_SETTINGS={})
+    def test_without_a_model_list_the_assistant_says_so(self):
+        response = self.ask(self._mock_backend_response({}, {}))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()["error"],
+            "The assistant has no models: list them in SLICK_REPORTING_SETTINGS['LLM_CATALOG_MODELS'].",
+        )
+
     def test_ask_endpoint_requires_question(self):
         response = self.client.post(self.url, data=json.dumps({}), content_type="application/json")
         self.assertEqual(response.status_code, 400)
@@ -477,7 +755,7 @@ urlpatterns = [
 ]
 
 
-@override_settings(ROOT_URLCONF="tests.llm_tests")
+@override_settings(ROOT_URLCONF="tests.llm_tests", SLICK_REPORTING_SETTINGS=ASSISTANT_SETTINGS)
 class AskLLMViewOpenRouterTests(BaseTestData, TestCase):
     """End-to-end ask flow through the OpenRouter backend with HTTP mocked out."""
 

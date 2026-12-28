@@ -187,6 +187,14 @@ SLICK_REPORTING_SETTINGS = {
         # Free-tier models may be briefly rate-limited upstream; give them time.
         "timeout": 300,
     },
+    # The only models the assistant reads, with the visitor's view permission.
+    "LLM_CATALOG_MODELS": [
+        "demo_app.Client",
+        "demo_app.ProductCategory",
+        "demo_app.Product",
+        "demo_app.SalesTransaction",
+        "demo_app.MonthlySalesSummary",
+    ],
     # Alternative: a local llama.cpp OpenAI-compatible server. No key needed:
     # "LLM_BACKEND": "slick_reporting.llm.backends.OpenAICompatibleBackend",
     # "LLM_BACKEND_OPTIONS": {

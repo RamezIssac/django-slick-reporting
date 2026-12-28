@@ -34,6 +34,8 @@ from typing import Any, ClassVar
 
 from django.apps import apps
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.test import RequestFactory
 from django.utils import timezone
 
 from ..generator import ReportGenerator
@@ -942,7 +944,7 @@ def run_evaluation(
     if seed:
         create_fixture_data()
 
-    catalog = build_reporting_catalog(extra_models=CATALOG_MODELS)
+    catalog = build_reporting_catalog(_evaluation_request(), models=CATALOG_MODELS)
 
     results_by_format: dict[str, list[EvaluationResult]] = {fmt: [] for fmt in formats}
 
@@ -985,6 +987,13 @@ def run_evaluation(
     }
 
 
+def _evaluation_request():
+    """A request for offline runs, which have no logged-in user: an unsaved superuser views every CATALOG_MODELS."""
+    request = RequestFactory().post("/dashboard/ask/")  # pragma: no mutate
+    request.user = get_user_model()(is_superuser=True)
+    return request
+
+
 def _run_single_question(
     backend, fmt: str, question_text: str, catalog: dict[str, Any], result: EvaluationResult
 ) -> None:
@@ -1016,7 +1025,9 @@ def _run_single_question(
         if result.plan_success and result.report_config:
             exec_start = time.perf_counter()
             try:
-                result.report_data = run_llm_report_config(result.report_config)
+                result.report_data = run_llm_report_config(
+                    result.report_config, _evaluation_request(), allowed_models=CATALOG_MODELS
+                )
                 result.report_executed = True
             except Exception as exc:  # noqa: BLE001 - any executor failure is recorded as the call outcome
                 result.error = f"Report execution failed: {exc}"

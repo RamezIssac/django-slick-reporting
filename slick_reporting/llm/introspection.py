@@ -3,13 +3,14 @@ Build a JSON-serializable catalog describing all of the reporting building
 blocks available to the LLM assistant.
 
 The catalog includes:
-* registered Django models relevant to reporting (with fields, types, relations)
+* the models listed in ``LLM_CATALOG_MODELS`` that the user may view (with fields, types, relations)
 * available ComputationField classes
 * time series patterns
 * common aggregation methods exposed by django.db.models
 """
 
 from django.apps import apps
+from django.core.exceptions import ImproperlyConfigured
 from django.db import models
 from django.db.models import Avg, Count, Max, Min, Sum
 from django.utils.module_loading import import_string
@@ -140,11 +141,6 @@ def _aggregation_methods_catalog():
     ]
 
 
-def _model_id_map():
-    """Return app_label.ModelName -> pk-type for value mapping in filters."""
-    return {f"{m._meta.app_label}.{m._meta.object_name}": m._meta.pk.get_internal_type() for m in apps.get_models()}
-
-
 REPORTABLE_METHODS = {"Sum": Sum, "Avg": Avg, "Count": Count, "Min": Min, "Max": Max}
 
 TIME_SERIES_PATTERNS = [
@@ -159,34 +155,42 @@ TIME_SERIES_PATTERNS = [
 ]
 
 
-def build_reporting_catalog(extra_models=None):
+def get_catalog_models():
+    """
+    Return the model classes of ``SLICK_REPORTING_SETTINGS["LLM_CATALOG_MODELS"]``, the only models the assistant reads.
+
+    Raises ``ImproperlyConfigured`` when the setting is unset or names a model that does not resolve.
+    """
+    configured_models = SLICK_REPORTING_SETTINGS.get("LLM_CATALOG_MODELS")
+    if not configured_models:
+        raise ImproperlyConfigured(
+            "The assistant has no models: list them in SLICK_REPORTING_SETTINGS['LLM_CATALOG_MODELS']."
+        )
+    resolved = []
+    for identifier in configured_models:
+        model = _resolve_model(identifier)
+        if model is None:
+            raise ImproperlyConfigured(f"LLM_CATALOG_MODELS: could not resolve {identifier!r}")
+        resolved.append(model)
+    return resolved
+
+
+def build_reporting_catalog(request, models=None):
     """
     Build and return the catalog dictionary sent to the LLM.
 
-    By default all installed models are scanned.  Set
-    ``SLICK_REPORTING_SETTINGS["LLM_CATALOG_MODELS"]`` to a list of
-    ``app_label.ModelName`` strings to restrict the catalog.
+    It lists the ``models`` (default: ``get_catalog_models()``) that ``request.user`` may view, with their relations
+    to each other; ``auth`` and ``sessions`` models are left out.
     """
-    configured_models = SLICK_REPORTING_SETTINGS.get("LLM_CATALOG_MODELS")
-    if configured_models is not None:
-        models_list = []
-        for identifier in configured_models:
-            model = _resolve_model(identifier)
-            if model:
-                models_list.append(model)
-    else:
-        # Limit the catalog to app models to keep local LLM prompts small.
-        models_list = [m for m in apps.get_models() if m._meta.app_label == "demo_app"]
+    from ..dynamic_report import describe_dynamic_report_models
 
-    if extra_models:
-        for identifier in extra_models:
-            model = _resolve_model(identifier)
-            if model and model not in models_list:
-                models_list.append(model)
-
+    allowed_models = get_catalog_models() if models is None else models
+    described = describe_dynamic_report_models(request, allowed_models=allowed_models)
     return {
-        "models": [_model_to_catalog(m) for m in models_list],
-        "model_id_map": _model_id_map(),
+        "models": described,
+        "model_id_map": {
+            entry["identifier"]: apps.get_model(entry["identifier"])._meta.pk.get_internal_type() for entry in described
+        },
         "computation_fields": _computation_fields_catalog(),
         "aggregation_methods": _aggregation_methods_catalog(),
         "time_series_patterns": TIME_SERIES_PATTERNS,

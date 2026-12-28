@@ -11,6 +11,7 @@ import logging
 import time
 from typing import ClassVar
 
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
 from django.http import JsonResponse
 from django.utils.decorators import method_decorator
 from django.views import View
@@ -29,6 +30,34 @@ from .introspection import build_reporting_catalog
 from .prompts import answer_prompt, plan_prompt
 
 logger = logging.getLogger(__name__)
+
+
+#: What a visitor reads when the language model fails; the provider's own error text stays in the server log.
+BACKEND_FAILED_MESSAGE = "The assistant's language model did not answer; please try again later."
+
+
+def _validation_message(error):
+    """One readable line from the keyed ValidationError of a dynamic report: the messages, each after its spec key."""
+    return " ".join(f"{key}: {' '.join(messages)}" for key, messages in error.message_dict.items())
+
+
+class AskFailed(Exception):
+    """A stage of the ask flow stopped; ``body`` and ``status`` make its JSON response."""
+
+    def __init__(self, status, **body):
+        """Keep the response ``status`` and the ``body`` keys."""
+        super().__init__(status, body)  # pragma: no mutate
+        self.status = status
+        self.body = body
+
+
+def complete(backend, prompt):
+    """Return the backend's text for ``prompt``; a failing backend raises AskFailed with one plain sentence."""
+    try:
+        return backend.complete(prompt)
+    except Exception as exc:
+        logger.exception("The LLM backend failed")  # pragma: no mutate
+        raise AskFailed(502, error=BACKEND_FAILED_MESSAGE) from exc
 
 
 def llm_access_check(request):
@@ -73,71 +102,12 @@ class AskLLMView(View):
             )
 
         plain_text = bool(SLICK_REPORTING_SETTINGS.get("LLM_PLAIN_TEXT_RESPONSE"))
-
-        # Stage 1: plan the report configuration.
-        catalog = build_reporting_catalog(extra_models=None)
-        plan_prompt_text = plan_prompt(question, catalog, plain_text=plain_text)
-        logger.debug("Planning prompt length: %d", len(plan_prompt_text))
-
-        plan_response_text = backend.complete(plan_prompt_text)
-        logger.debug("Plan response text: %s", plan_response_text)
-        plan = parse_llm_plain_text_plan(plan_response_text) if plain_text else parse_llm_json(plan_response_text)
-        if plan is None:
-            return JsonResponse(
-                {
-                    "error": "Could not parse LLM plan response",
-                    "llm_response": plan_response_text,
-                },
-                status=502,
-            )
-
-        report_config = plan.get("report") if isinstance(plan, dict) else None
-        if not report_config:
-            return JsonResponse(
-                {
-                    "error": "The assistant could not build a report for this question",
-                    "thinking": plan.get("thinking", "") if isinstance(plan, dict) else "",
-                    "llm_response": plan_response_text,
-                },
-                status=400,
-            )
-
-        # Stage 2: execute the report.
         try:
-            report_data = run_llm_report_config(report_config)
-        except Exception as exc:
-            logger.exception("Failed to execute LLM report config: %s", report_config)
-            return JsonResponse(
-                {
-                    "error": str(exc),
-                    "report_config": report_config,
-                },
-                status=400,
-            )
-
-        # Stage 3: ask the LLM to answer with proofs.
-        # The prompt reads row-oriented dicts; the JSON response stays columnar
-        # so the front end can render it with ``$.slick_reporting.loadReport``.
-        reports_for_answer = [
-            {
-                "config": report_config,
-                "data": ReportGenerator.columns_to_rows(report_data["data"]),
-                "columns": report_data["columns"],
-            }
-        ]
-        answer_prompt_text = answer_prompt(question, reports_for_answer, plain_text=plain_text)
-        answer_response_text = backend.complete(answer_prompt_text)
-        logger.debug("Answer response text: %s", answer_response_text)
-        if plain_text:
-            answer_json = parse_llm_plain_text_answer(answer_response_text)
-        else:
-            answer_json = parse_llm_json(answer_response_text)
-        if answer_json is None:
-            answer_json = {
-                "answer": "The assistant returned an unreadable answer.",
-                "reasoning": "",
-                "proofs": [],
-            }
+            report_config = self.plan(request, question, backend, plain_text)
+            report_data = self.run_report(request, report_config)
+            answer_json = self.answer(question, report_config, report_data, backend, plain_text)
+        except AskFailed as failure:
+            return JsonResponse(failure.body, status=failure.status)
 
         duration = time.perf_counter() - started_at
         response_data = {
@@ -148,5 +118,57 @@ class AskLLMView(View):
             "report_data": report_data,
             "duration": round(duration, 3),
         }
-        logger.debug("AskLLMView completed in %.3fs", duration)
+        logger.debug("AskLLMView completed in %.3fs", duration)  # pragma: no mutate
         return JsonResponse(response_data)
+
+    def plan(self, request, question, backend, plain_text):
+        """Stage 1: ask the LLM for a report configuration over the listed models the user may view."""
+        try:
+            catalog = build_reporting_catalog(request)
+        except ImproperlyConfigured as exc:
+            raise AskFailed(400, error=str(exc)) from exc
+        if not catalog["models"]:
+            raise AskFailed(403, error="Forbidden")
+        plan_prompt_text = plan_prompt(question, catalog, plain_text=plain_text)
+        logger.debug("Planning prompt length: %d", len(plan_prompt_text))
+        plan_response_text = complete(backend, plan_prompt_text)
+        logger.debug("Plan response text: %s", plan_response_text)
+        plan = parse_llm_plain_text_plan(plan_response_text) if plain_text else parse_llm_json(plan_response_text)
+        if not isinstance(plan, dict):
+            raise AskFailed(502, error="Could not parse LLM plan response")
+        if not plan.get("report"):
+            raise AskFailed(
+                400, error="The assistant could not build a report for this question", thinking=plan.get("thinking", "")
+            )
+        return plan["report"]
+
+    def run_report(self, request, report_config):
+        """Stage 2: run the configuration as the user, inside the listed models."""
+        try:
+            return run_llm_report_config(report_config, request)
+        except PermissionDenied as exc:
+            raise AskFailed(403, error="Forbidden") from exc
+        except ValidationError as exc:
+            raise AskFailed(400, error=_validation_message(exc), report_config=report_config) from exc
+        except Exception as exc:
+            logger.exception("Failed to execute LLM report config: %s", report_config)  # pragma: no mutate
+            raise AskFailed(400, error="Could not run the report.", report_config=report_config) from exc
+
+    def answer(self, question, report_config, report_data, backend, plain_text):
+        """Stage 3: ask the LLM to answer from the report rows; the response keeps the columnar data."""
+        reports_for_answer = [
+            {
+                "config": report_config,
+                "data": ReportGenerator.columns_to_rows(report_data["data"]),
+                "columns": report_data["columns"],
+            }
+        ]
+        answer_response_text = complete(backend, answer_prompt(question, reports_for_answer, plain_text=plain_text))
+        logger.debug("Answer response text: %s", answer_response_text)
+        if plain_text:
+            answer_json = parse_llm_plain_text_answer(answer_response_text)
+        else:
+            answer_json = parse_llm_json(answer_response_text)
+        if not isinstance(answer_json, dict):
+            return {"answer": "The assistant returned an unreadable answer."}
+        return answer_json

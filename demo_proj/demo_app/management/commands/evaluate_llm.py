@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.test import RequestFactory
 from django.utils.module_loading import import_string
@@ -378,6 +379,8 @@ class Command(BaseCommand):
         }
 
         request = RequestFactory().post("/dashboard/ask/", data={"question": qtext}, content_type="application/json")
+        # The command runs as an operator: an unsaved superuser may view every model in LLM_CATALOG_MODELS.
+        request.user = get_user_model()(is_superuser=True)
         if not access_check(request):
             result["error"] = "Access check failed for evaluator request"
             return result
@@ -385,7 +388,7 @@ class Command(BaseCommand):
         # Stage 1: planning. We call the backend directly so we can capture
         # prompt length and timing without also running the report.
         plain_text = bool(options.get("plain_text") or SLICK_REPORTING_SETTINGS.get("LLM_PLAIN_TEXT_RESPONSE"))
-        catalog = build_reporting_catalog(extra_models=None)
+        catalog = build_reporting_catalog(request)
         plan_prompt_text = plan_prompt(qtext, catalog, plain_text=plain_text)
         if options["print_prompts"]:
             self.stdout.write(f"[{qid}] plan prompt length: {len(plan_prompt_text)} chars")
@@ -568,7 +571,9 @@ class Command(BaseCommand):
         rerun = {"ok": True, "error": None, "row_count": 0}
         response = None
         try:
-            response = run_llm_report_config(report_config)
+            request = RequestFactory().post("/dashboard/ask/")
+            request.user = get_user_model()(is_superuser=True)
+            response = run_llm_report_config(report_config, request)
             rerun["row_count"] = len(ReportGenerator.columns_to_rows(response.get("data") or {}))
         except Exception as exc:  # noqa: BLE001 - report any executor failure as the outcome
             rerun["ok"] = False
