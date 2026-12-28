@@ -238,9 +238,9 @@ def _computation_title(report_model, method, path):
     else:
         templates = DATE_TITLES if isinstance(field, DateField) else TITLES
         title = format_lazy(templates[method], field=field.verbose_name)
-    if not relations:
-        return title
-    return format_lazy("{} ({})", title, format_lazy(" / ".join(["{}"] * len(relations)), *relations))
+    if relations:
+        title = format_lazy("{} (" + " / ".join(["{}"] * len(relations)) + ")", title, *relations)
+    return title
 
 
 def _series_periods(start_date, end_date, pattern, cap):
