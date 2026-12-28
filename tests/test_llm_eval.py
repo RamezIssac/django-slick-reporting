@@ -20,10 +20,12 @@ from django.test import SimpleTestCase, TestCase
 from slick_reporting.llm import prompts
 from slick_reporting.llm.backends import EchoBackend
 from slick_reporting.llm.evaluator import (
+    CATALOG_MODELS,
     DETERMINISTIC_FIXTURE,
     EvaluationFixture,
     EvaluationResult,
     EvaluationScorer,
+    _evaluation_request,
     create_fixture_data,
     fixture_sha256,
     run_evaluation,
@@ -557,7 +559,9 @@ class ScorerRealPayloadTests(TestCase):
         EvaluationFixture.setup()
 
     def _executed(self, question_id):
-        payload = run_llm_report_config(PERFECT_CONFIGS[question_id])
+        payload = run_llm_report_config(
+            PERFECT_CONFIGS[question_id], _evaluation_request(), allowed_models=CATALOG_MODELS
+        )
         return make_result(question_id, plan_success=True, report_executed=True, report_data=payload)
 
     def test_sales_question_value_only_plan_passes(self):
@@ -799,7 +803,7 @@ class ExecutorFilterRegressionTests(TestCase):
         """The audited benchmark failure: a legitimate ``product__name`` plan
         must return the Product 1 rows, not an empty report."""
         cfg = dict(PERFECT_CONFIGS["product1_sales_q1"], filters={"product__name": "Product 1"})
-        payload = run_llm_report_config(cfg)
+        payload = run_llm_report_config(cfg, _evaluation_request(), allowed_models=CATALOG_MODELS)
         self.assertEqual(payload["data"]["name"], ["Product 1"])
         self.assertEqual(float(payload["data"]["value__sum"][0]), 5000.0)
 
@@ -839,6 +843,8 @@ class RunEvaluationEndToEndTests(TestCase):
                 self.assertIn("exec_seconds", r.timings)
                 self.assertIn("total_seconds", r.timings)
 
+        # the plan prompt carries the catalog of the evaluation models
+        self.assertIn('"identifier": "tests.SimpleSales"', backend.calls[0])
         # the plain arm differs only in data serialization: base JSON response instructions
         plain_prompts = [p for p in backend.calls if "Note: the data below is plain text" in p]
         self.assertEqual(len(plain_prompts), 8)

@@ -185,9 +185,9 @@ Below are the default settings for django-slick-reporting. You can override them
 
 * LLM_CATALOG_MODELS:
 
-    Optional list of ``app_label.ModelName`` strings restricting which
-    models are visible to the LLM assistant. If omitted, the catalog
-    includes all installed models.
+    The models the LLM assistant reads, as ``app_label.ModelName`` strings. Required: without it the assistant
+    answers that it has no models. A user sees and queries only the listed models they have the view or change
+    permission on, and ``auth`` and ``sessions`` models are never read.
 
 * LLM_ASK_URL:
 

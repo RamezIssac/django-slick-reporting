@@ -12,6 +12,7 @@ from tests.llm_tests import (  # noqa: F401
     AskLLMViewTests,
     BackendTests,
     CatalogTests,
+    ExecutorListedModelsTests,
     ExecutorUnitTests,
     ReportConfigExecutionTests,
 )

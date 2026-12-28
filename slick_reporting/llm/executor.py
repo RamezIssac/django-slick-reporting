@@ -1,23 +1,17 @@
 """
 Execute a JSON report configuration produced by the LLM.
 
-The executor takes a plain dictionary and constructs a
-``slick_reporting.generator.ReportGenerator`` from it.  It also provides
-name-to-ID resolution helpers so the LLM can refer to human-readable labels
-(e.g. ``Product 1``) while the executor converts them to database primary keys.
+The executor tidies the configuration and runs it through ``slick_reporting.dynamic_report.run_dynamic_report``,
+which checks every model and field path against the assistant's models and the user's view permission. It also
+resolves human-readable labels (e.g. ``Product 1``) in filters to primary keys.
 """
 
-import datetime
 import json
 import logging
 import re
 
-from django.db.models import Model
-from django.utils.module_loading import import_string
-
 from ..fields import ComputationField
-from ..generator import ReportGenerator
-from .introspection import resolve_aggregation_method
+from .introspection import get_catalog_models, resolve_aggregation_method
 
 __all__ = [
     "clean_json_output",
@@ -29,41 +23,6 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
-
-
-def _resolve_model(identifier):
-    if isinstance(identifier, type) and issubclass(identifier, Model):
-        return identifier
-    if isinstance(identifier, str):
-        if "." in identifier:
-            try:
-                return import_string(identifier)
-            except ImportError:
-                pass
-        try:
-            from django.apps import apps
-
-            return apps.get_model(identifier)
-        except (LookupError, ValueError):
-            pass
-    return None
-
-
-def _parse_date(value):
-    """Parse an ISO date/datetime string or date object."""
-    if value is None:
-        return None
-    if isinstance(value, datetime.datetime):
-        return value
-    if isinstance(value, datetime.date):
-        return datetime.datetime.combine(value, datetime.time.min)
-    if isinstance(value, str):
-        value = value.strip()
-        if "T" in value:
-            return datetime.datetime.fromisoformat(value)
-        # Naive on purpose: the project runs with naive datetimes (USE_TZ=False semantics).
-        return datetime.datetime.strptime(value, "%Y-%m-%d")  # noqa: DTZ007
-    raise ValueError(f"Cannot parse date {value!r}")
 
 
 def _resolve_labels_to_ids(report_model, field_name, values):
@@ -243,31 +202,61 @@ def prepare_filters(report_model, filters):
 
 def _normalize_llm_columns(columns, group_by):
     """
-    Fix common LLM mistakes when group_by points to a ForeignKey.
+    Drop the group_by echo LLMs add to columns when group_by is a bare relation name.
 
-    Only when group_by is a bare relation name (no "__") does slick_reporting
-    re-point the queryset at the related model, in which case an echo of the
-    group_by (e.g. "product" or "product__name") is replaced with "name", the
-    related model's display field. When group_by is a field path such as
-    "client__country", the queryset stays on the report model, so the column
-    must be left untouched.
+    The report then reads its columns on the related model and adds the label column itself: an echoed
+    ``product`` is dropped and ``product__sku`` becomes ``sku``. Other group_by values keep their columns.
     """
     if not group_by or "__" in group_by:
         return list(columns or [])
     normalized = []
     for col in columns or []:
-        if col == group_by or str(col).startswith(f"{group_by}__"):
-            col = "name"
-        normalized.append(col)
+        if col == group_by:
+            continue
+        if isinstance(col, str) and col.startswith(f"{group_by}__"):
+            col = col[len(group_by) + 2 :]
+        if col not in normalized:
+            normalized.append(col)
     return normalized
 
 
-def run_llm_report_config(config):
-    """
-    Run a report configuration dict and return the full slick_reporting
-    response dictionary.
+#: Keys of a computation column the dynamic report takes; LLMs add others (``is_summable``, ``alias``).
+COMPUTATION_KEYS = ("method", "field", "name", "verbose_name")
 
-    ``config`` follows the JSON schema returned by the LLM planner, for example:
+
+def _spec_from_llm_config(config):
+    """Turn an LLM report configuration into a dynamic report spec: no nulls, no unknown keys."""
+    from ..dynamic_report import DYNAMIC_REPORT_SPEC_SCHEMA
+
+    if not isinstance(config, dict):
+        return config
+    spec = {
+        key: value
+        for key, value in config.items()
+        if value is not None and key in DYNAMIC_REPORT_SPEC_SCHEMA["properties"]
+    }
+    for key in ("columns", "time_series_columns", "crosstab_columns"):
+        if isinstance(spec.get(key), list):
+            spec[key] = [
+                (
+                    {k: v for k, v in column.items() if k in COMPUTATION_KEYS and v is not None}
+                    if isinstance(column, dict)
+                    else column
+                )
+                for column in spec[key]
+            ]
+    if isinstance(spec.get("columns"), list):
+        spec["columns"] = _normalize_llm_columns(spec["columns"], spec.get("group_by"))
+    return spec
+
+
+def run_llm_report_config(config, request, allowed_models=None):
+    """
+    Run a report configuration produced by the LLM as ``request.user`` and return the full response.
+
+    Only ``allowed_models`` (default: ``LLM_CATALOG_MODELS``) that the user may view are read, also through
+    relations; anything else raises ``ValidationError`` or ``PermissionDenied``. ``config`` follows the planner's
+    JSON schema, for example:
 
         {
             "report_model": "demo_app.SalesTransaction",
@@ -281,43 +270,10 @@ def run_llm_report_config(config):
             "filters": {"product_id__in": [1, 2]},
         }
     """
-    report_model = _resolve_model(config["report_model"])
-    if report_model is None:
-        raise ValueError(f"Could not resolve report_model {config['report_model']!r}")
+    from ..dynamic_report import run_dynamic_report
 
-    group_by = config.get("group_by") or None
-    # ``or []`` (not a .get default) because LLMs emit explicit nulls for
-    # keys they don't use, and None is not iterable.
-    columns = _normalize_llm_columns(config.get("columns") or [], group_by)
-    columns = [_build_computation_field(c) for c in columns]
-    time_series_columns = [_build_computation_field(c) for c in config.get("time_series_columns") or []]
-    crosstab_columns = [_build_computation_field(c) for c in config.get("crosstab_columns") or []]
-
-    q_filters, kw_filters = prepare_filters(report_model, config.get("filters"))
-
-    generator = ReportGenerator(
-        report_model=report_model,
-        start_date=_parse_date(config.get("start_date")),
-        end_date=_parse_date(config.get("end_date")),
-        date_field=config.get("date_field"),
-        group_by=config.get("group_by") or None,
-        columns=columns,
-        time_series_pattern=config.get("time_series_pattern") or None,
-        time_series_columns=time_series_columns or None,
-        crosstab_field=config.get("crosstab_field") or None,
-        crosstab_columns=crosstab_columns or None,
-        crosstab_ids=config.get("crosstab_ids") or None,
-        crosstab_compute_remainder=config.get("crosstab_compute_remainder", False),
-        q_filters=q_filters,
-        kwargs_filters=kw_filters,
-    )
-    data = generator.get_report_data()
-    return generator.get_full_response(
-        data=data,
-        report_slug="llm_report",
-        chart_settings=[],
-        default_chart_title="LLM Report",
-    )
+    allowed_models = get_catalog_models() if allowed_models is None else allowed_models
+    return run_dynamic_report(_spec_from_llm_config(config), request, allowed_models=allowed_models)
 
 
 def clean_json_output(text):

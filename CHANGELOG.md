@@ -112,6 +112,21 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **The assistant reads only the models in ``LLM_CATALOG_MODELS``, with the user's view permission.** A report the
+  language model plans now runs through ``run_dynamic_report``, which checks the model, every field path and relation
+  and every filter against that list and the user's rights; ``auth`` and ``sessions`` models are never read.
+  For a project that uses the assistant today:
+  - ``LLM_CATALOG_MODELS`` is required; without it the ask endpoint answers that the assistant has no models. The
+    old default read the models of an app called ``demo_app``.
+  - A user needs the view (or change) permission on a model to ask about it; ``REPORT_VIEW_ACCESS_FUNCTION`` still
+    applies first. A user who may view none of the listed models gets 403 before any request to the language model.
+  - ``run_llm_report_config(config, request, allowed_models=None)`` and ``build_reporting_catalog(request,
+    models=None)`` take the request; ``build_reporting_catalog`` no longer takes ``extra_models``.
+  - The prompt lists only the listed models the user may view and their relations to each other.
+  - A date-only ``end_date`` covers its whole day, a column that echoes a foreign key ``group_by`` (``product``) is
+    dropped for the label column the report adds, and ``report_slug`` is ``dynamic_report``.
+  - A failing language model answers 502 with one plain sentence; error responses no longer carry the model's raw
+    text.
 - **Django 4.2 or later is required** (``install_requires`` said ``django>=2.2``; the classifiers and CI already
   start at 4.2). The CSV export uses ``django.utils.http.content_disposition_header()``, new in Django 4.2.
 - **Dependencies**: `pytz` is no longer installed (nothing imports it). The TOON prompt serializer's
