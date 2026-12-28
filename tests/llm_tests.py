@@ -1,5 +1,7 @@
 import json
 import os
+import socket
+import threading
 import time
 from typing import ClassVar
 from unittest.mock import patch
@@ -362,6 +364,8 @@ class ReportConfigExecutionTests(BaseTestData, TestCase):
 class _FakeHTTPResponse:
     """Minimal context-manager response for mocked urllib.request.urlopen calls."""
 
+    fp = None
+
     def __init__(self, payload):
         self._body = json.dumps(payload).encode("utf-8")
         self.status = 200
@@ -480,6 +484,34 @@ class BackendTests(TestCase):
         with patch("urllib.request.urlopen", return_value=Trickle({})), self.assertRaisesRegex(TimeoutError, message):
             backend.complete("hi")
         self.assertLess(time.monotonic() - started, 1)
+
+    def test_reply_stalling_after_a_late_byte_ends_at_the_timeout(self):
+        """A real server sends one byte at 0.8 s and stalls: the reply ends at the 1 s timeout, not one read later."""
+        server = socket.create_server(("127.0.0.1", 0))
+        stop = threading.Event()
+
+        def serve():
+            connection, _ = server.accept()
+            connection.recv(65536)
+            connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
+            time.sleep(0.8)
+            connection.sendall(b" ")
+            stop.wait(3)
+            connection.close()
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        url = f"http://127.0.0.1:{server.getsockname()[1]}/v1"
+        backend = OpenAICompatibleBackend(base_url=url, model="m", api_key="k", timeout=1)
+        started = time.monotonic()
+        try:
+            with self.assertRaises(TimeoutError):
+                backend.complete("hi")
+            self.assertLess(time.monotonic() - started, 1.4)
+        finally:
+            stop.set()
+            thread.join()
+            server.close()
 
     def test_reply_in_chunks_is_read_whole(self):
         """A reply arriving in several chunks within the timeout is joined."""

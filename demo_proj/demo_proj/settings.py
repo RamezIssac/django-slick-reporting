@@ -218,8 +218,8 @@ SLICK_REPORTING_SETTINGS = {
         "timeout": 30,
         "max_requests": ASK_THE_DATA["MAX_REQUESTS"],
         "deadline": ASK_THE_DATA["DEADLINE"],
-        # Plan without reasoning, answer with a 512-token reasoning budget: 19 of 20 demo answers right in 18 to 31
-        # seconds a question; reasoning on for both: 10 of 10 in 41 to 128 seconds (2026-12-28).
+        # Plan without reasoning, answer with a 512-token reasoning budget: 9 of 10 demo questions right in 18 to 31
+        # seconds; reasoning on for both: 10 of 10 in 41 to 128 seconds (2026-12-28).
         "extra_payload": {"reasoning": {"effort": "none"}},
         "answer_extra_payload": {"reasoning": {"max_tokens": 512}},
     },

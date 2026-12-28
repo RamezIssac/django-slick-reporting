@@ -524,6 +524,7 @@ class FakeHTTPResponse:
     """A chat completions reply holding ``content``."""
 
     status = 200
+    fp = None
 
     def __init__(self, content):
         """Keep the reply text; TRICKLE sends one space every 0.1 s, endlessly."""

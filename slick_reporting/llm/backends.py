@@ -8,6 +8,7 @@ from ``OPENROUTER_API_KEY`` or ``OPENAI_API_KEY`` in the environment.
 import json
 import logging
 import os
+import socket
 import time
 from abc import ABC, abstractmethod
 
@@ -19,13 +20,22 @@ logger = logging.getLogger(__name__)
 
 
 def read_within(response, deadline):
-    """Return the body of ``response``; raise TimeoutError past ``deadline`` (``time.monotonic()``), even trickling."""
+    """Return the body of ``response``; raise TimeoutError past ``deadline`` (``time.monotonic()``), even trickling.
+
+    Before each read the socket timeout shrinks to the time left."""
+    sock = getattr(getattr(response.fp, "raw", None), "_sock", None)
     body = bytearray()
-    while chunk := response.read1(65536):  # pragma: no mutate
-        body += chunk
-        if time.monotonic() > deadline:  # pragma: no mutate
-            raise TimeoutError("The language model's reply did not arrive within the timeout.")
-    return bytes(body)
+    try:
+        while (remaining := deadline - time.monotonic()) > 0:  # pragma: no mutate
+            if sock is not None and not response.isclosed():
+                sock.settimeout(remaining)
+            chunk = response.read1(65536)  # pragma: no mutate
+            if not chunk:
+                return bytes(body)
+            body += chunk
+    except socket.timeout:  # noqa: UP041 - on Python 3.9 not a TimeoutError
+        pass
+    raise TimeoutError("The language model's reply did not arrive within the timeout.")
 
 
 class LLMBackend(ABC):
