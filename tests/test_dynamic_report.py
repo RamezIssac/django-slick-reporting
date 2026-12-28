@@ -5,7 +5,7 @@ import pickle
 from unittest import mock
 
 from django.contrib.auth.models import Permission, User
-from django.db.models import CASCADE, Max, Min, OneToOneField, Sum
+from django.db.models import CASCADE, Count, Max, Min, OneToOneField, Sum
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
 from django.test import RequestFactory, TestCase, modify_settings
 from django.utils import translation
@@ -505,6 +505,23 @@ class FlaggedSalesTotal(ComputationField):
     calculation_method = Sum
 
 
+class FlaggedSalesQuerysetTotal(ComputationField):
+    """A registered total that reads its model from its own queryset."""
+
+    name = "__flagged_sales_queryset_total__"
+    queryset = SalesWithFlag.objects.all()
+    calculation_field = "value"
+    calculation_method = Sum
+
+
+class SalesWithClientCount(ComputationField):
+    """A registered count on the report model through the client relation."""
+
+    name = "__sales_with_client_count__"
+    calculation_field = "client__id"
+    calculation_method = Count
+
+
 class DynamicReportEdgeCasesTest(BaseTestData, TestCase):
     def setUp(self):
         self.request = RequestFactory().get("/")
@@ -558,6 +575,34 @@ class DynamicReportEdgeCasesTest(BaseTestData, TestCase):
         spec = {"report_model": "tests.SimpleSales", "columns": ["__flagged_sales_total__"]}
         self.assert_spec_error(spec, "columns", "model_not_allowed")
         self.assertTrue(self.run_spec(spec, allowed_models=ALLOWED + ["tests.SalesWithFlag"])["data"])
+
+    def test_registered_field_reading_a_scoped_or_own_queryset_model_is_checked(self):
+        """A registered field reading a model with a base queryset, or a model of its own queryset, is refused."""
+        for field in (FlaggedSalesTotal, FlaggedSalesQuerysetTotal):
+            field_registry.register(field)
+            self.addCleanup(field_registry.unregister, field)
+        spec = {"report_model": "tests.SimpleSales", "columns": ["__flagged_sales_total__"]}
+        with self.assertRaises(ValidationError) as caught:
+            run_dynamic_report(
+                spec,
+                self.request,
+                allowed_models=[*ALLOWED, "tests.SalesWithFlag"],
+                base_querysets={"tests.SalesWithFlag": SalesWithFlag.objects.all()},
+            )
+        [error] = caught.exception.error_dict["columns"]
+        message = "'__flagged_sales_total__' reads tests.SalesWithFlag, which has a base queryset."
+        self.assertEqual((error.code, error.message), ("model_not_allowed", message))
+        own_queryset = {"report_model": "tests.SimpleSales", "columns": ["__flagged_sales_queryset_total__"]}
+        self.assert_spec_error(own_queryset, "columns", "model_not_allowed")
+
+    def test_registered_field_path_on_the_report_model_follows_the_scope(self):
+        """The relation a registered field's path crosses on the report model is scoped like a spec path."""
+        field_registry.register(SalesWithClientCount)
+        self.addCleanup(field_registry.unregister, SalesWithClientCount)
+        spec = {"report_model": "tests.SimpleSales", "columns": ["__sales_with_client_count__"]}
+        scoped = {Client: Client.objects.exclude(pk=self.client3.pk)}
+        response = run_dynamic_report(spec, self.request, allowed_models=ALLOWED, base_querysets=scoped)
+        self.assertEqual(compact_response(response)["rows"], [["6"]])
 
     def test_computed_column_cap(self):
         spec = {
