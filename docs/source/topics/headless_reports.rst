@@ -18,9 +18,7 @@ Running a report view
 
     from slick_reporting.helpers import compact_response
 
-    full_response = MonthlySales.run(
-        request, {"client_id": [1, 2], "start_date": "2026-01-01"}
-    )
+    full_response = MonthlySales.run(request, {"client_id": [1, 2], "start_date": "2026-01-01"})
     result = compact_response(full_response, max_rows=200)
 
 ``run(request, params=None, check_access=True, max_rows=None, **initkwargs)`` is a classmethod. It:
@@ -62,9 +60,7 @@ properties. ``run()`` accepts those names and passes them through ``request.GET`
 .. code-block:: python
 
     class CategorySales(ReportView):
-        extra_params = {
-            "category_id": {"type": "integer", "description": "Limit to one category."}
-        }
+        extra_params = {"category_id": {"type": "integer", "description": "Limit to one category."}}
 
 Note: declare such parameters in ``extra_params`` and not only in your API layer, because ``run()`` rejects
 every key that is neither a form field nor declared there.
@@ -78,19 +74,13 @@ Compact output
 .. code-block:: python
 
     {
-        "columns": [
-            {"name": "name", "label": "Name", "type": "text"},
-            {"name": "__total__", "label": "Total", "type": "number"},
-        ],
+        "columns": [{"name": "name", "label": "Name", "type": "text"},
+                    {"name": "__total__", "label": "Total", "type": "number"}],
         "rows": [["Client 1", "300"], ["Client 2", "600"]],
         "totals": {"__total__": "900"},
         "row_count": 2,
         "truncated": False,
-        "date_window": {
-            "start": "2026-01-01",
-            "end": "2026-11-20",
-            "label": "From 2026-01-01 to 2026-11-20",
-        },
+        "date_window": {"start": "2026-01-01", "end": "2026-11-20", "label": "From 2026-01-01 to 2026-11-20"},
     }
 
 * Only visible columns are included. ``type`` is one of ``number``, ``text``, ``date``, ``datetime``, ``boolean``.
@@ -126,15 +116,7 @@ the usable models and fields in the shape of the LLM assistant catalog.
     spec = {
         "report_model": "sales.SalesTransaction",
         "group_by": "client",
-        "columns": [
-            "name",
-            {
-                "method": "Sum",
-                "field": "value",
-                "name": "value_sum",
-                "verbose_name": "Sales",
-            },
-        ],
+        "columns": ["name", {"method": "Sum", "field": "value", "name": "value_sum", "verbose_name": "Sales"}],
         "date_field": "date",
         "start_date": "2026-03-01",
         "end_date": "2026-03-31T23:59:59",

@@ -894,12 +894,7 @@ class DynamicReportNamedErrorsTest(BaseTestData, TestCase):
     def test_crosstab_ids_are_checked_against_the_crosstab_field(self):
         """A crosstab id of the wrong type is an error on crosstab_ids."""
         base = {"report_model": "tests.SimpleSales", "group_by": "product", "crosstab_columns": [VALUE_SUM]}
-        for crosstab_field, bad in (
-            ("client", "Client 1"),
-            ("client", [1]),
-            ("client", 10**30),
-            ("doc_date", "soon"),
-        ):
+        for crosstab_field, bad in (("client", "Client 1"), ("client", [1]), ("client", 10**30), ("doc_date", "soon")):
             spec = {**base, "crosstab_field": crosstab_field, "crosstab_ids": [bad]}
             message = f"{bad!r} is not a valid value for '{crosstab_field}'."
             self.assertEqual(self.errors(spec), {"crosstab_ids": [("invalid", message)]})
