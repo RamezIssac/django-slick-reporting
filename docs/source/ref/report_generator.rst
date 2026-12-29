@@ -38,6 +38,7 @@ ReportGenerator
     .. automethod:: get_crosstab_field_verbose_name
 
     .. rubric:: Below are the magical attrs
+    .. autoattribute:: empty_group_row
     .. autoattribute:: limit_records
     .. autoattribute:: total_columns
     .. autoattribute:: swap_sign

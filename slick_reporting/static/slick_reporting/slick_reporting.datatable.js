@@ -138,6 +138,36 @@
     }
 
 
+    function compareRowLast(a, b, direction) {
+        // Order two cells as numbers or as lower-case texts; a cell of the row to keep last follows every other one
+        if (a.last !== b.last) return a.last ? 1 : -1;
+        let x = a.value, y = b.value;
+        if (typeof x !== 'number' || typeof y !== 'number') {
+            x = x === null || x === undefined ? '' : String(x).toLowerCase();
+            y = y === null || y === undefined ? '' : String(y).toLowerCase();
+        }
+        return x < y ? -direction : x > y ? direction : 0;
+    }
+
+    function keepRowLast(columns, rowIndex) {
+        // Order every column through a type that keeps the row `rowIndex`, metadata.empty_group_row, under the others
+        $.fn.dataTable.ext.type.order['slick-row-last-asc'] = function (a, b) {
+            return compareRowLast(a, b, 1);
+        };
+        $.fn.dataTable.ext.type.order['slick-row-last-desc'] = function (a, b) {
+            return compareRowLast(a, b, -1);
+        };
+        columns.forEach(function (column) {
+            let render = column.render;
+            column.type = 'slick-row-last';
+            column.render = function (cellData, type, row, meta) {
+                if (type === 'sort') return {last: meta.row === rowIndex, value: cellData};
+                let renderer = typeof render === 'function' ? render : render[type];
+                return renderer ? renderer(cellData, type, row, meta) : cellData;
+            };
+        });
+    }
+
     function initializeReportDatatable(tableSelector, data, extraOptions) {
         tableSelector = typeof tableSelector != 'undefined' ? tableSelector : '.datatable';
         extraOptions = typeof extraOptions != 'undefined' ? extraOptions : {};
@@ -165,6 +195,8 @@
         // datatables.net expects row-oriented data; convert the columnar response data
         datatableOptions.data = $.slick_reporting.dataToRows(data);
         datatableOptions.columns = getDatatableColumns(data);
+        let emptyGroupRow = (data.metadata || {}).empty_group_row;
+        if (typeof emptyGroupRow === 'number') keepRowLast(datatableOptions.columns, emptyGroupRow);
         datatableOptions.initComplete = function (settings, json) {
             // A wide table scrolls inside its own box, or inside the one DataTables builds for scrollX and scrollY.
             let scrollBox = settings.nScrollBody ? $(settings.nScrollBody).parent()
@@ -191,6 +223,7 @@
         _cache: _cache,
         buildAdnInitializeDatatable: buildAndInitializeDataTable,
         constructTable: constructTable,
+        keepRowLast: keepRowLast,
         instances: _instances
     }
 }(jQuery));

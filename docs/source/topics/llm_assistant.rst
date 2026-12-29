@@ -27,7 +27,7 @@ The assistant reads the models listed in ``LLM_CATALOG_MODELS`` and nothing else
 :func:`slick_reporting.dynamic_report.run_dynamic_report` as the logged-in user: the model, every field path, relation
 and filter must stay inside the list, and the user needs the view (or change) permission on each model it touches.
 ``auth`` and ``sessions`` models are never read. The prompt shows the language model only the listed models the user
-may view.
+may view. A grouped report ends with the row of the records without a group value (:ref:`empty_group_row_topic`).
 
 .. code-block:: python
 

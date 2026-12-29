@@ -8,7 +8,7 @@ from inspect import isclass
 
 from dateutil.relativedelta import relativedelta
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
-from django.db.models import DecimalField, ForeignKey, Q, Sum
+from django.db.models import CharField, DecimalField, F, ForeignKey, Q, Sum, TextField, Transform
 from django.utils.translation import gettext as _
 
 from . import app_settings
@@ -29,6 +29,19 @@ TIME_SERIES_DELTAS = {
     "annually": relativedelta(years=1),
 }
 """The period length of each built-in time_series_pattern ("custom" reads time_series_custom_dates)."""
+
+
+class EmptyAsNull(Transform):
+    """A text column whose empty text reads as NULL, as the lookup ``country__slick_empty_as_null``."""
+
+    lookup_name = "slick_empty_as_null"
+    function = "NULLIF"
+    template = "%(function)s(%(expressions)s, '')"
+
+
+TEXT_FIELDS = (CharField, TextField)
+for text_field in TEXT_FIELDS:
+    text_field.register_lookup(EmptyAsNull)
 
 
 @dataclass
@@ -92,6 +105,10 @@ class ReportGeneratorAPI:
     """The field to group by, or a list of fields to group on each combination of their values.
     With a list, database columns are report model paths that start at a group field (`client__name`).
     If not set, the report is expected to be a sub version of the report model."""
+
+    empty_group_row = False
+    """With a ``group_by``, True adds a last row for the records without a value in the group field (null or an
+    empty text), named by the ``empty_values`` message. A text adds that row under the text."""
 
     group_by_custom_querysets = None
     """A List of querysets representing different group by options"""
@@ -221,6 +238,7 @@ class ReportGenerator(ReportGeneratorAPI):
         table_name=None,
         total_columns=None,
         date_filter=None,
+        empty_group_row=None,
     ):
         """
 
@@ -247,6 +265,7 @@ class ReportGenerator(ReportGeneratorAPI):
         :param doc_type_minus_list:
         :param limit_records:
         :param total_columns: names of the columns to total over all rows
+        :param empty_group_row: True, or the row's text, to add a last row for the records without a group value
         """
         super().__init__()
 
@@ -335,6 +354,8 @@ class ReportGenerator(ReportGeneratorAPI):
         }
 
         self.print_flag = print_flag or self.print_flag
+        self.empty_group_row = self.empty_group_row if empty_group_row is None else empty_group_row
+        self._empty_group_record = None
 
         # todo validate columns is not empty (if no time series / cross tab)
 
@@ -360,6 +381,7 @@ class ReportGenerator(ReportGeneratorAPI):
         # Preparing actions
         self._parse()
         self._check_total_columns()
+        self._grouping = self._get_grouping()
 
         self.main_queryset = self.prepare_queryset(main_queryset)
         self._prepare_report_dependencies()
@@ -387,48 +409,71 @@ class ReportGenerator(ReportGeneratorAPI):
             else:
                 self.group_by_field_attname = self.group_by
 
+    def _grouping_path(self, name):
+        """Return the query path the group field `name` is grouped on: with `empty_group_row`, a text field's
+        empty text reads as NULL."""
+        if self.empty_group_row and isinstance(get_field_from_query_text(name, self.report_model), TEXT_FIELDS):
+            return f"{name}__{EmptyAsNull.lookup_name}"
+        return name
+
+    def _get_grouping(self):
+        """Return `group_by` as the computation fields group on it: `_grouping_path` of each group field."""
+        if isinstance(self.group_by, tuple):
+            return tuple(self._grouping_path(name) for name in self.group_by)
+        return self._grouping_path(self.group_by) if self.group_by else self.group_by
+
     def _get_fk_group_by_queryset(self, filtered_qs):
-        """Return the related-model queryset for a ForeignKey group_by field."""
+        """Return the related-model rows for a ForeignKey group_by field. With `empty_group_row`, an empty row
+        follows them when records have no related one."""
         ids = filtered_qs.values_list(self.group_by_field_attname).distinct()
         # uses the same logic that is in Django's query.py when fields is empty in values() call
         concrete_fields = [f.name for f in self.group_by_field.related_model._meta.concrete_fields]
         # add database columns that are not already in concrete_fields
         final_fields = concrete_fields + list(set(self.get_database_columns()) - set(concrete_fields))
-        return self.group_by_field.related_model.objects.filter(
+        rows = self.group_by_field.related_model.objects.filter(
             **{f"{self.group_by_field.target_field.name}__in": ids}
         ).values(*final_fields)
+        without_relation = {f"{self.group_by_field_attname}__isnull": True}
+        if self.empty_group_row and filtered_qs.filter(**without_relation).exists():
+            return [*rows, {}]
+        return rows
+
+    def _get_field_group_by_queryset(self, filtered_qs):
+        """Return one row per value of a plain group_by field in the filtered data. With `empty_group_row`, an
+        empty row stands last for the records without a value."""
+        name = self.group_by_field_attname
+        if not self.empty_group_row:
+            return filtered_qs.distinct().values(name)
+        values = list(filtered_qs.distinct().values_list(self._grouping_path(name), flat=True))
+        return [{name: value} for value in values if value is not None] + [{} for value in values if value is None]
 
     def _get_multi_group_by_queryset(self, filtered_qs):
-        """Return one row per combination of the group_by fields in the filtered data, with the database columns."""
-        fields = dict.fromkeys([*self.group_by, *self.get_database_columns()])
-        return filtered_qs.values(*fields).distinct().order_by(*self.group_by)
+        """Return one row per combination of the group_by fields in the filtered data, with the database columns.
+        With `empty_group_row`, a group field without a value is None and orders after the others."""
+        names = [*self.group_by, *self.get_database_columns()]
+        paths = dict.fromkeys(self._grouping_path(name) if name in self.group_by else name for name in names)
+        rows = filtered_qs.values(*paths).distinct()
+        if not self.empty_group_row:
+            return rows.order_by(*self.group_by)
+        rows = rows.order_by(*[F(path).asc(nulls_last=True) for path in self._grouping])
+        suffix = f"__{EmptyAsNull.lookup_name}"
+        return [{path.removesuffix(suffix): value for path, value in row.items()} for row in rows]
 
     def prepare_queryset(self, queryset):
         if self.crosstab_precomputed:
             self._build_precomputed_crosstab_data(queryset)
             self._crosstab_parsed_columns = self.get_crosstab_parsed_columns()
-
-            if not self.group_by:
-                return [{}]
-            filtered_qs = self._apply_queryset_options(queryset)
-            if isinstance(self.group_by, tuple):
-                return self._get_multi_group_by_queryset(filtered_qs)
-            if type(self.group_by_field) is ForeignKey:
-                return self._get_fk_group_by_queryset(filtered_qs)
-            return filtered_qs.values(self.group_by_field_attname).distinct()
-
-        if self.group_by_custom_querysets:
+        elif self.group_by_custom_querysets:
             return [{"__index__": i} for i, v in enumerate(self.group_by_custom_querysets)]
-        elif self.group_by:
-            main_queryset = self._apply_queryset_options(queryset)
-            if isinstance(self.group_by, tuple):
-                return self._get_multi_group_by_queryset(main_queryset)
-            if type(self.group_by_field) is ForeignKey:
-                return self._get_fk_group_by_queryset(main_queryset)
-            else:
-                return main_queryset.distinct().values(self.group_by_field_attname)
 
-        return [{}]
+        if not self.group_by:
+            return [{}]
+        filtered_qs = self._apply_queryset_options(queryset)
+        if isinstance(self.group_by, tuple):
+            return self._get_multi_group_by_queryset(filtered_qs)
+        if type(self.group_by_field) is ForeignKey:
+            return self._get_fk_group_by_queryset(filtered_qs)
+        return self._get_field_group_by_queryset(filtered_qs)
 
     def _remove_order(self, main_queryset):
         """
@@ -487,18 +532,20 @@ class ReportGenerator(ReportGeneratorAPI):
     def _build_precomputed_crosstab_data(self, queryset):
         """Pre-fetch all rows and build the precomputed crosstab lookup dict."""
         filtered_qs = self._apply_queryset_options(queryset)
-        group_fields = self.group_by if isinstance(self.group_by, tuple) else [self.group_by]
+        group_fields = self._grouping if isinstance(self._grouping, tuple) else [self._grouping]
         rows = filtered_qs.values(*group_fields, self.crosstab_field, *self.crosstab_columns)
 
         crosstab_values_set = set()
         for row in rows:
-            group_key = ComputationField.get_group_key(row, self.group_by)
+            group_key = ComputationField.get_group_key(row, self._grouping)
             crosstab_val = str(row[self.crosstab_field])
             crosstab_values_set.add(row[self.crosstab_field])
 
-            if group_key not in self._precomputed_crosstab_data:
-                self._precomputed_crosstab_data[group_key] = {}
-            self._precomputed_crosstab_data[group_key][crosstab_val] = {col: row[col] for col in self.crosstab_columns}
+            cells = self._precomputed_crosstab_data.setdefault(group_key, {})
+            values = {col: row[col] for col in self.crosstab_columns}
+            # A null and an empty text group share one row: their values add up.
+            shared = cells.get(crosstab_val) if self.empty_group_row else None
+            cells[crosstab_val] = {col: shared[col] + values[col] for col in values} if shared else values
 
         if not self.crosstab_ids:
             self.crosstab_ids = sorted(crosstab_values_set)
@@ -572,7 +619,7 @@ class ReportGenerator(ReportGeneratorAPI):
                 report_class = klass(
                     self.doc_type_plus_list,
                     self.doc_type_minus_list,
-                    group_by=self.group_by,
+                    group_by=self._grouping,
                     report_model=self.report_model,
                     date_field=self.start_date_field_name,
                     queryset=self.queryset,
@@ -622,10 +669,35 @@ class ReportGenerator(ReportGeneratorAPI):
         if not self.group_by:
             return None
         if self.group_by_field.related_model and "__" not in self.group_by:
-            primary_key_name = self.get_primary_key_name(self.group_by_field.related_model)
+            # The key the relation points to: the primary key, or its `to_field`.
+            primary_key_name = self.group_by_field.target_field.name
         else:
             primary_key_name = self.group_by_field_attname
         return str(obj.get(primary_key_name, obj.get("id")))
+
+    def _empty_group_cells(self, obj):
+        """With `empty_group_row`, return the cells of the row `obj` that stand for a group field without a value:
+        the first column of that field reads the row's text, its other columns are empty."""
+        if not (self.empty_group_row and self.group_by):
+            return {}
+        text = self.empty_group_row
+        if text is True:
+            text = app_settings.SLICK_REPORTING_SETTINGS["MESSAGES"]["empty_values"]
+        columns = [col for col in self._parsed_columns if col["source"] != "magic_field"]
+        if isinstance(self.group_by, tuple):
+            names = [col["name"] for col in columns if col["source"] == "database"]
+            fields = [
+                [name for name in names if name == group or name.startswith(f"{group}__")]
+                for group in self.group_by
+                if obj[group] is None
+            ]
+        elif obj:
+            return {}
+        else:
+            # The row has no record to read: the text goes to the group's own column, else the first database one.
+            columns.sort(key=lambda col: (col["name"] != self.group_by_field_attname, col["source"] != "database"))
+            fields = [[col["name"] for col in columns]]
+        return {name: "" if index else str(text) for names in fields for index, name in enumerate(names)}
 
     def _get_record_data(self, obj, columns):
         """
@@ -637,12 +709,18 @@ class ReportGenerator(ReportGeneratorAPI):
 
         data = {}
         group_by_val = self._get_group_by_value(obj)
+        empty_group_cells = self._empty_group_cells(obj)
+        if self.group_by and not obj:
+            self._empty_group_record = data
 
         for window, window_cols in columns:
             for col_data in window_cols:
                 name = col_data["name"]
 
-                if col_data.get("source", "") == "precomputed_crosstab":
+                if name in empty_group_cells:
+                    data[name] = empty_group_cells[name]
+
+                elif col_data.get("source", "") == "precomputed_crosstab":
                     crosstab_val = col_data["crosstab_value"]
                     crosstab_col = col_data["crosstab_column"]
                     group_data = self._precomputed_crosstab_data.get(group_by_val, {})
@@ -700,6 +778,11 @@ class ReportGenerator(ReportGeneratorAPI):
         format_row = self.format_row
         data = [format_row(get_record_data(obj, all_columns)) for obj in main_queryset]
         return data
+
+    def split_empty_group_row(self, data):
+        """Return the rows of `data` without the `empty_group_row` row, and that row in a list of its own."""
+        rows = [row for row in data if row is not self._empty_group_record]
+        return rows, [row for row in data if row is self._empty_group_record]
 
     def _default_format_row(self, row_obj):
         """
@@ -1238,11 +1321,12 @@ class ReportGenerator(ReportGeneratorAPI):
     ):
         data = data or self.get_report_data()
         columns_data = self.get_columns_data()
+        empty_group_row = next((index for index, row in enumerate(data) if row is self._empty_group_record), None)
         data = {
             "report_slug": report_slug or self.__class__.__name__,
             "data": self.rows_to_columns(data, columns_data),
             "columns": columns_data,
-            "metadata": self.get_metadata(),
+            "metadata": {**self.get_metadata(), "empty_group_row": empty_group_row},
             "chart_settings": self.get_chart_settings(
                 chart_settings, default_chart_title=default_chart_title, chart_engine=default_chart_engine
             ),

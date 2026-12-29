@@ -83,6 +83,7 @@ Below are the default settings for django-slick-reporting. You can override them
             "percent": _("Percent"),
             "values": _("Values"),
             "no_data": _("No data to display"),
+            "empty_values": _("Empty values"),
             "chart_error": _("Chart could not be loaded:"),
             "chart_menu": _("Menu"),
             "download_svg": _("Download SVG"),
@@ -142,6 +143,7 @@ Below are the default settings for django-slick-reporting. You can override them
    The words the report pages and the chart engines print, translated in the active language. A project sets only
    the keys it changes and keeps the others. ``total`` labels the table total row and ``percent`` the stacked
    Highcharts tooltip; ``values`` is the Highcharts value axis title and ``no_data`` its empty chart text;
+   ``empty_values`` names the row of the records without a group value (:ref:`empty_group_row_topic`);
    ``chart_error`` shows when a chart engine fails; ``chart_menu``, ``download_*``, ``zoom_in``, ``zoom_out``,
    ``selection_zoom``, ``pan`` and ``reset_zoom`` name the ApexCharts toolbar.
 

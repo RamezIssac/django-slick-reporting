@@ -127,6 +127,11 @@ DYNAMIC_REPORT_SPEC_SCHEMA = {
             "description": "Field path on report_model to group rows by. Rows start with the group's label "
             "column: the group_by value, else the related model's 'name' or its text ('group_label').",
         },
+        "empty_group_row": {
+            "type": "string",
+            "description": "The text of the last row, which holds the rows without a group_by value (null or an "
+            "empty text) when there are any; default: 'Empty values'.",
+        },
         "columns": {
             "type": "array",
             "description": "Field paths (on the group_by related model when group_by is a foreign key, else on "
@@ -659,7 +664,8 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
         columns = []
 
     if kind == "list":
-        for key in ("group_by", "time_series_pattern", "crosstab_field", *TIME_SERIES_KEYS, *CROSSTAB_KEYS):
+        group_keys = ("group_by", "empty_group_row", "time_series_pattern", "crosstab_field")
+        for key in (*group_keys, *TIME_SERIES_KEYS, *CROSSTAB_KEYS):
             if spec.get(key):
                 validator.add_error(key, "A 'list' report takes columns, dates and filters only.")
         if not columns:
@@ -699,7 +705,10 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
             cleaned_columns.insert(0, label)
         validator.check_unique_names(cleaned_columns, "columns")
         validator.declared = {column["name"]: column for column in cleaned_columns if isinstance(column, dict)}
-        config.update(group_by=group_by, columns=cleaned_columns)
+        empty_group_row = spec.get("empty_group_row")
+        if not isinstance(empty_group_row, (str, type(None))):
+            validator.add_error("empty_group_row", "Expected a text.")
+        config.update(group_by=group_by, columns=cleaned_columns, empty_group_row=empty_group_row or True)
 
         pattern = spec.get("time_series_pattern") or None
         crosstab_field = spec.get("crosstab_field") or None

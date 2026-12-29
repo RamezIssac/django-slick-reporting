@@ -125,6 +125,7 @@ SLICK_REPORTING_SETTINGS_DEFAULT = {
         "percent": _("Percent"),
         "values": _("Values"),
         "no_data": _("No data to display"),
+        "empty_values": _("Empty values"),
         "chart_error": _("Chart could not be loaded:"),
         "chart_menu": _("Menu"),
         "download_svg": _("Download SVG"),

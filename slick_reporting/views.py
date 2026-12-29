@@ -442,6 +442,7 @@ class ReportViewBase(ReportGeneratorAPI, UserPassesTestMixin, FormView):
             print_flag=for_print,
             limit_records=self.limit_records,
             total_columns=self.total_columns,
+            empty_group_row=self.empty_group_row,
             swap_sign=self.swap_sign,
             columns=self.columns,
             group_by=self.group_by,
@@ -489,7 +490,8 @@ class ReportViewBase(ReportGeneratorAPI, UserPassesTestMixin, FormView):
         report_generator = self.get_report_generator(queryset, for_print)
         data = report_generator.get_report_data()
         data = self.filter_results(data, for_print)
-        data = self.order_results(data)
+        rows, empty_group_row = report_generator.split_empty_group_row(data)
+        data = [*self.order_results(rows), *empty_group_row]
 
         return report_generator.get_full_response(
             data=data,

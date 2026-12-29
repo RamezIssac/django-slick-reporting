@@ -155,6 +155,9 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
     Field path on ``report_model``. Rows start with the group's label column when ``columns`` lacks it: the
     ``group_by`` value on ``report_model``, else the related model's ``name``, else ``group_label`` (its
     ``str()``). A one-to-one or a relation reached through ``__`` (``client__contact``) gets no label column.
+``empty_group_row``
+    The text of the last row, which holds the rows without a ``group_by`` value (null or an empty text) when the
+    filtered data has any. Default: "Empty values" in the reader's language. See :ref:`empty_group_row_topic`.
 ``columns``
     Field paths and computation columns. Field paths resolve on the ``group_by`` related model when
     ``group_by`` is a relation (``name``, ``email``), else on ``report_model``. A computation column is
