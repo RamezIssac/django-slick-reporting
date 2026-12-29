@@ -135,10 +135,17 @@ class DynamicReportEmptyGroupTest(EmptyGroupData):
 
     def test_text_is_checked(self):
         """The row's text is a text, and a list report takes none."""
-        for spec in ({"group_by": "client", "empty_group_row": 5}, {"kind": "list", "empty_group_row": "x"}):
+        on_a_list = {"kind": "list", "columns": ["quantity"], "empty_group_row": "x"}
+        for spec in (
+            {"group_by": "client", "empty_group_row": 5},
+            {"group_by": "client", "empty_group_row": False},
+            on_a_list,
+        ):
             with self.subTest(spec=spec), self.assertRaises(ValidationError) as caught:
                 self.response(**spec)
-            self.assertIn("empty_group_row", caught.exception.error_dict)
+            self.assertEqual([error.code for error in caught.exception.error_dict["empty_group_row"]], ["invalid"])
+        self.assertEqual(len(self.rows("quantity", kind="list", columns=["quantity"])), 5)
+        self.assertEqual(self.rows("name", group_by="client", empty_group_row="")[-1], ("Empty values",))
 
     def test_row_only_with_such_records(self):
         """A filter naming clients, or a period without such lines, leaves the row out."""
@@ -470,7 +477,10 @@ global.window = global;
 global.jQuery = global.$ = () => ({text: () => ({appendTo: () => null})});
 $.fn = {dataTable: {ext: {type: {order: {}}}}};
 scripts.forEach((script) => require(script));
-const columns = [{data: 'name', render: {display: (cell) => '<' + cell + '>'}}, {data: 'value', render: (cell) => cell * 2}];
+const columns = [
+    {data: 'name', render: {display: (cell) => '<' + cell + '>'}},
+    {data: 'value', render: (cell) => cell * 2},
+];
 $.slick_reporting.datatable.keepRowLast(columns, 1);
 const rows = JSON.parse(rowsJson);
 const ordered = (column, direction) => rows

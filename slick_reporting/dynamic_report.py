@@ -664,8 +664,7 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
         columns = []
 
     if kind == "list":
-        group_keys = ("group_by", "empty_group_row", "time_series_pattern", "crosstab_field")
-        for key in (*group_keys, *TIME_SERIES_KEYS, *CROSSTAB_KEYS):
+        for key in ("group_by", "time_series_pattern", "crosstab_field", *TIME_SERIES_KEYS, *CROSSTAB_KEYS):
             if spec.get(key):
                 validator.add_error(key, "A 'list' report takes columns, dates and filters only.")
         if not columns:
@@ -705,10 +704,7 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
             cleaned_columns.insert(0, label)
         validator.check_unique_names(cleaned_columns, "columns")
         validator.declared = {column["name"]: column for column in cleaned_columns if isinstance(column, dict)}
-        empty_group_row = spec.get("empty_group_row")
-        if not isinstance(empty_group_row, (str, type(None))):
-            validator.add_error("empty_group_row", "Expected a text.")
-        config.update(group_by=group_by, columns=cleaned_columns, empty_group_row=empty_group_row or True)
+        config.update(group_by=group_by, columns=cleaned_columns)
 
         pattern = spec.get("time_series_pattern") or None
         crosstab_field = spec.get("crosstab_field") or None
@@ -754,6 +750,16 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
     if validator.errors:
         raise ValidationError(validator.errors)
     return kind, config, validator.relations, series_periods
+
+
+def _empty_group_row(spec, kind):
+    """Return the generator option of the spec's ``empty_group_row``: its text, or True for the default one.
+    Raise for a value that is not a text, and for a text on a list report."""
+    text = spec.get("empty_group_row")
+    if text is not None and (kind == "list" or not isinstance(text, str)):
+        message = "Expected a text, on an 'aggregate' report."
+        raise ValidationError({"empty_group_row": ValidationError(message, code="invalid")})
+    return {} if kind == "list" else {"empty_group_row": text or True}
 
 
 class _DynamicReportGenerator(ReportGenerator):
@@ -819,6 +825,7 @@ def run_dynamic_report(
         spec, request, allowed_models, excluded_models, max_time_series_periods, scopes
     )
     report_model = config["report_model"]
+    config.update(_empty_group_row(spec, kind))
     try:
         main_queryset = scopes.get(report_model, report_model._default_manager.all())
         scope = Q()

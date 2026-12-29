@@ -241,6 +241,7 @@ class ReportGenerator(ReportGeneratorAPI):
         empty_group_row=None,
     ):
         """
+        Prepare the report: parse the columns, read the group rows and prepare the computation fields.
 
         :param report_model: Main model containing the data
         :param main_queryset: Default to report_model.objects
