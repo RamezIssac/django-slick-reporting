@@ -35,3 +35,9 @@ pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]
 # toon_format is the optional ``toon`` extra in setup.cfg (deptry reads requirements.txt), imported lazily
 DEP001 = ["toon_format"]
 DEP003 = ["toon_format"]
+
+# qa-gates shots: the screens photographed before and after a change, the demo's pages behind the links of /
+[tool.qa-gates.shots]
+prepare = ["python demo_proj/manage.py migrate --noinput", "python demo_proj/manage.py create_entries"]
+serve = "python demo_proj/manage.py runserver 127.0.0.1:{port} --noreload"
+pages = [{links = "/"}]
