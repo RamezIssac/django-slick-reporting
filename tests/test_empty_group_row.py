@@ -39,6 +39,9 @@ Records = ComputationField.create(Count, "id", name="records", verbose_name="Rec
 UTC = datetime.timezone.utc
 
 
+TEXT_EXPECTED = "Expected a text, on an 'aggregate' report."
+
+
 def day(month, year=2024):
     """An aware datetime on the 2nd of a month."""
     return datetime.datetime(year, month, 2, tzinfo=UTC)
@@ -143,7 +146,8 @@ class DynamicReportEmptyGroupTest(EmptyGroupData):
         ):
             with self.subTest(spec=spec), self.assertRaises(ValidationError) as caught:
                 self.response(**spec)
-            self.assertEqual([error.code for error in caught.exception.error_dict["empty_group_row"]], ["invalid"])
+            errors = caught.exception.error_dict["empty_group_row"]
+            self.assertEqual([(error.code, error.message) for error in errors], [("invalid", TEXT_EXPECTED)])
         self.assertEqual(len(self.rows("quantity", kind="list", columns=["quantity"])), 5)
         self.assertEqual(self.rows("name", group_by="client", empty_group_row="")[-1], ("Empty values",))
 
@@ -409,6 +413,22 @@ class EmptyGroupRowCellsTest(EmptyGroupData):
             report_model=OrderLine, group_by="client", columns=["shout", Quantity], empty_group_row=True
         )
         self.assertEqual(only_attribute.get_report_data()[-1], {"shout": "Empty values", "quantity_sum": 24})
+
+    def test_text_stands_in_the_group_column(self):
+        """The group's own column reads the text, also after an attribute column; the class can set the option."""
+
+        class CountryReport(ReportGenerator):
+            report_model = OrderLine
+            group_by = "client__country"
+            columns = ["mark", "client__country", Quantity]
+            empty_group_row = True
+
+            def mark(self, obj, row):
+                """A mark on every country."""
+                return "*"
+
+        rows = [(row["mark"], row["client__country"], row["quantity_sum"]) for row in CountryReport().get_report_data()]
+        self.assertEqual(rows, [("*", "US", 3), ("", "Empty values", 28)])
 
     def test_own_text(self):
         """A report names the row, also with a lazy text read when the report runs."""

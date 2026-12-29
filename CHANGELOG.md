@@ -324,6 +324,8 @@ All notable changes to this project will be documented in this file.
 ### Removed
 
 - The unused ``ReportGenerator`` attributes ``_prepared_results`` and ``existing_dependencies``.
+- ``ReportGenerator.get_primary_key_name()``, which has no caller: a group row is looked up by the field its relation
+  points to.
 
 
 ## [1.5.1] - 2026-11-18

@@ -203,6 +203,9 @@ class ReportGenerator(ReportGeneratorAPI):
     """The registry used to resolve string column names to computation fields.
     It only needs a `get_field_by_name(name)` method returning a ComputationField class."""
 
+    _empty_group_record = None
+    """The `empty_group_row` row of the last `get_report_data()`, None when it has none."""
+
     def __init__(
         self,
         report_model=None,
@@ -356,7 +359,6 @@ class ReportGenerator(ReportGeneratorAPI):
 
         self.print_flag = print_flag or self.print_flag
         self.empty_group_row = self.empty_group_row if empty_group_row is None else empty_group_row
-        self._empty_group_record = None
 
         # todo validate columns is not empty (if no time series / cross tab)
 
@@ -716,8 +718,9 @@ class ReportGenerator(ReportGeneratorAPI):
 
                 if name in empty_group_cells:
                     data[name] = empty_group_cells[name]
+                    continue
 
-                elif col_data.get("source", "") == "precomputed_crosstab":
+                if col_data.get("source", "") == "precomputed_crosstab":
                     crosstab_val = col_data["crosstab_value"]
                     crosstab_col = col_data["crosstab_column"]
                     group_data = self._precomputed_crosstab_data.get(group_by_val, {})

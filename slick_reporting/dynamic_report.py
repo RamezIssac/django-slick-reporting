@@ -753,13 +753,13 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
 
 
 def _empty_group_row(spec, kind):
-    """Return the generator option of the spec's ``empty_group_row``: its text, or True for the default one.
+    """Return the generator's ``empty_group_row`` for the spec: its text, or True for the default one.
     Raise for a value that is not a text, and for a text on a list report."""
     text = spec.get("empty_group_row")
     if text is not None and (kind == "list" or not isinstance(text, str)):
         message = "Expected a text, on an 'aggregate' report."
         raise ValidationError({"empty_group_row": ValidationError(message, code="invalid")})
-    return {} if kind == "list" else {"empty_group_row": text or True}
+    return text or True
 
 
 class _DynamicReportGenerator(ReportGenerator):
@@ -825,7 +825,7 @@ def run_dynamic_report(
         spec, request, allowed_models, excluded_models, max_time_series_periods, scopes
     )
     report_model = config["report_model"]
-    config.update(_empty_group_row(spec, kind))
+    config["empty_group_row"] = _empty_group_row(spec, kind)
     try:
         main_queryset = scopes.get(report_model, report_model._default_manager.all())
         scope = Q()
