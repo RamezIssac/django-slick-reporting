@@ -210,6 +210,8 @@ ASK_THE_DATA_MODELS = [model.strip() for model in os.getenv("ASK_THE_DATA_MODELS
 ]
 
 SLICK_REPORTING_SETTINGS = {
+    # Every visitor reads the demo's reports and may ask the assistant (the library default: superusers only).
+    "REPORT_VIEW_ACCESS_FUNCTION": "demo_app.access.every_visitor",
     # "Ask the data" on free OpenRouter models; the key comes from the OPENROUTER_API_KEY environment variable.
     "LLM_BACKEND": "demo_app.assistant.FallbackOpenRouterBackend",
     "LLM_BACKEND_OPTIONS": {

@@ -12,8 +12,10 @@ All notable changes to this project will be documented in this file.
 
 - **``AskLLMView.has_access(request)`` and ``AskLLMView.get_backend()``**: a subclass of the assistant view decides who
   may ask and which backend answers. By default ``REPORT_VIEW_ACCESS_FUNCTION`` decides and ``get_llm_backend()``
-  answers. The demo's ``demo_app/assistant.py`` uses both to let every visitor ask within daily limits and to log each
-  question.
+  answers. The demo's ``demo_app/assistant.py`` lets every visitor ask within daily limits and logs each question.
+- **The demo answers visitors with DEBUG off**: its ``REPORT_VIEW_ACCESS_FUNCTION``, ``demo_app.access.every_visitor``,
+  lets every visitor read every report and ask the assistant. Before, the library default let only superusers read a
+  report, and 33 of the 35 pages linked from the start page ended in 404.
 - **ApexCharts is a built-in chart engine** next to Highcharts and Chart.js: set ``chart_engine = "apexcharts"``.
   The wrapper, ``slick_reporting/slick_reporting.apexcharts.js``, draws group-by, time series and crosstab reports
   as pie, bar, column, line and area charts, with ``plot_total`` and ``stacking``. A project ``CHARTS["apexcharts"]``

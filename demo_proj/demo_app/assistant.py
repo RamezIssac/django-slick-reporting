@@ -127,10 +127,6 @@ def reserve(visitor, question):
 class AskTheDataView(AskLLMView):
     """The assistant for every visitor, within the limits of ``settings.ASK_THE_DATA``; every question is logged."""
 
-    def has_access(self, request):
-        """Every visitor may ask; the limits and the listed models' view permission hold."""
-        return True
-
     def get_backend(self):
         """Keep the backend to log the models that answered."""
         self.backend = super().get_backend()
@@ -150,7 +146,7 @@ class AskTheDataView(AskLLMView):
             question = (json.loads(request.body.decode("utf-8")).get("question") or "").strip()
         except (ValueError, AttributeError):
             question = ""
-        if not question:
+        if not question or not self.has_access(request):  # refused (400 or 403) without a log entry
             return super().post(request, *args, **kwargs)
         entry = reserve(visitor_mark(request), question[:2000])
         if isinstance(entry, str):

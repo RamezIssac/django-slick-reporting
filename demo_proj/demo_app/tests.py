@@ -1,6 +1,7 @@
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,7 +32,9 @@ ALL_REPORTS = (
 )
 
 
-class DemoSanityTests(TestCase):
+class DemoData(TestCase):
+    """Three products, three clients and their 2024 sales, monthly and regional summaries."""
+
     @classmethod
     def setUpTestData(cls):
         cls.superuser = get_user_model().objects.create_superuser("admin", "admin@example.com", "password")
@@ -84,7 +87,12 @@ class DemoSanityTests(TestCase):
                     row,
                 )
 
+
+class DemoSanityTests(DemoData):
+    """Every report page and data endpoint as a superuser."""
+
     def setUp(self):
+        """Log in as the superuser."""
         self.client.force_login(self.superuser)
 
     def test_all_pages_load(self):
@@ -178,6 +186,33 @@ class DemoSanityTests(TestCase):
         self.assertEqual(response["Content-Type"], "application/pdf")
         self.assertEqual(response["Content-Disposition"], 'attachment; filename="Custom Export Report.pdf"')
         self.assertTrue(b"".join(response.streaming_content).startswith(b"%PDF-"))
+
+
+@override_settings(DEBUG=False)
+class VisitorPagesTests(DemoData):
+    """A visitor with DEBUG off reads every page the start page links to, and the dashboard's cards."""
+
+    def test_every_start_page_link_answers_200(self):
+        """Every page the start page links to answers 200, not a redirect to a login page."""
+        links = set(re.findall(r'href="(/[^"]*)"', self.client.get("/").content.decode()))
+        links = sorted(link for link in links if not link.startswith("/static/"))
+        self.assertGreaterEqual(len(links), 35)
+        for link in links:
+            with self.subTest(link=link):
+                self.assertEqual(self.client.get(link).status_code, 200)
+
+    def test_dashboard_cards_bring_data(self):
+        """Each report card on the dashboard answers its data request with rows."""
+        content = self.client.get("/dashboard/").content.decode()
+        urls = re.findall(r'data-report-url="(/[^"]+)"', content)
+        self.assertGreaterEqual(len(urls), 7)
+        for url in urls:
+            with self.subTest(url=url):
+                response = self.client.get(
+                    url, {"start_date": "2024-01-01", "end_date": "2024-12-31"}, HTTP_X_REQUESTED_WITH="XMLHttpRequest"
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(any(response.json()["data"].values()))
 
 
 class DotenvSettingsTests(SimpleTestCase):
@@ -409,6 +444,13 @@ class AskTheDataTests(TestCase):
         with patch("urllib.request.urlopen", side_effect=fake_urlopen):
             self.assertEqual(self.ask(backend).json()["answer"], "Widget A sold most.")
         self.assertEqual(sent, [({"effort": "none"}, 1), ({"max_tokens": 512}, 1)])
+
+    def test_assistant_asks_the_report_access_function(self):
+        """The assistant asks REPORT_VIEW_ACCESS_FUNCTION with no report view; a refusal refuses the visitor."""
+        refuse = lambda report_view, request: report_view is not None  # noqa: E731
+        with patch("slick_reporting.llm.views.get_access_function", return_value=refuse):
+            self.assertEqual(self.ask().status_code, 403)
+        self.assertFalse(AssistantQuestion.objects.exists())
 
     def test_visitor_reads_only_the_listed_models(self):
         """A visitor's report on a model outside the list is refused."""
