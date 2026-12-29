@@ -383,6 +383,7 @@ class ReportGenerator(ReportGeneratorAPI):
         self._parse()
         self._check_total_columns()
         self._grouping = self._get_grouping()
+        self._empty_group_columns = self._get_empty_group_columns()
 
         self.main_queryset = self.prepare_queryset(main_queryset)
         self._prepare_report_dependencies()
@@ -445,15 +446,14 @@ class ReportGenerator(ReportGeneratorAPI):
         name = self.group_by_field_attname
         if not self.empty_group_row:
             return filtered_qs.distinct().values(name)
-        values = list(filtered_qs.distinct().values_list(self._grouping_path(name), flat=True))
+        values = list(filtered_qs.distinct().values_list(self._grouping, flat=True))
         return [{name: value} for value in values if value is not None] + [{} for value in values if value is None]
 
     def _get_multi_group_by_queryset(self, filtered_qs):
         """Return one row per combination of the group_by fields in the filtered data, with the database columns.
         With `empty_group_row`, a group field without a value is None and orders after the others."""
-        names = [*self.group_by, *self.get_database_columns()]
-        paths = dict.fromkeys(self._grouping_path(name) if name in self.group_by else name for name in names)
-        rows = filtered_qs.values(*paths).distinct()
+        columns = [name for name in self.get_database_columns() if name not in self.group_by]
+        rows = filtered_qs.values(*dict.fromkeys([*self._grouping, *columns])).distinct()
         if not self.empty_group_row:
             return rows.order_by(*self.group_by)
         rows = rows.order_by(*[F(path).asc(nulls_last=True) for path in self._grouping])
@@ -545,7 +545,8 @@ class ReportGenerator(ReportGeneratorAPI):
             cells = self._precomputed_crosstab_data.setdefault(group_key, {})
             values = {col: row[col] for col in self.crosstab_columns}
             # A null and an empty text group share one row: their values add up.
-            shared = cells.get(crosstab_val) if self.empty_group_row else None
+            without_group = self.empty_group_row and None in [row[field] for field in group_fields]
+            shared = cells.get(crosstab_val) if without_group else None
             cells[crosstab_val] = {col: shared[col] + values[col] for col in values} if shared else values
 
         if not self.crosstab_ids:
@@ -652,15 +653,6 @@ class ReportGenerator(ReportGeneratorAPI):
                 report_class.init_preparation(q_filters, kwargs_filters, **carry)
                 self.report_fields_classes[name] = report_class
 
-    # @staticmethod
-    def get_primary_key_name(self, model):
-        if self.group_by_custom_querysets:
-            return "__index__"
-        for field in model._meta.fields:
-            if field.primary_key:
-                return field.attname
-        return ""
-
     def _get_group_by_value(self, obj):
         """Return the key the computed values of the row `obj` are looked up under, None when not grouped."""
         if self.group_by_custom_querysets:
@@ -676,29 +668,35 @@ class ReportGenerator(ReportGeneratorAPI):
             primary_key_name = self.group_by_field_attname
         return str(obj.get(primary_key_name, obj.get("id")))
 
-    def _empty_group_cells(self, obj):
-        """With `empty_group_row`, return the cells of the row `obj` that stand for a group field without a value:
-        the first column of that field reads the row's text, its other columns are empty."""
+    def _get_empty_group_columns(self):
+        """With `empty_group_row`, return per group field the columns a record without a value there fills: the
+        first one reads the row's text, the others are empty."""
         if not (self.empty_group_row and self.group_by):
+            return {}
+        if isinstance(self.group_by, tuple):
+            names = self.get_database_columns()
+            return {
+                group: [name for name in names if name == group or name.startswith(f"{group}__")]
+                for group in self.group_by
+            }
+        # The row has no record to read: the text goes to the group's own column, else the first database one.
+        columns = [col for col in self._parsed_columns if col["source"] != "magic_field"]
+        columns.sort(key=lambda col: (col["name"] != self.group_by_field_attname, col["source"] != "database"))
+        return {self.group_by: [col["name"] for col in columns]}
+
+    def _empty_group_cells(self, obj):
+        """Return the cells of the row `obj` that stand for a group field without a value, by column name."""
+        if isinstance(self.group_by, tuple):
+            fields = [group for group in self._empty_group_columns if obj[group] is None]
+        else:
+            fields = [] if obj else self._empty_group_columns
+        if not fields:
             return {}
         text = self.empty_group_row
         if text is True:
             text = app_settings.SLICK_REPORTING_SETTINGS["MESSAGES"]["empty_values"]
-        columns = [col for col in self._parsed_columns if col["source"] != "magic_field"]
-        if isinstance(self.group_by, tuple):
-            names = [col["name"] for col in columns if col["source"] == "database"]
-            fields = [
-                [name for name in names if name == group or name.startswith(f"{group}__")]
-                for group in self.group_by
-                if obj[group] is None
-            ]
-        elif obj:
-            return {}
-        else:
-            # The row has no record to read: the text goes to the group's own column, else the first database one.
-            columns.sort(key=lambda col: (col["name"] != self.group_by_field_attname, col["source"] != "database"))
-            fields = [[col["name"] for col in columns]]
-        return {name: "" if index else str(text) for names in fields for index, name in enumerate(names)}
+        columns = [self._empty_group_columns[group] for group in fields]
+        return {name: "" if index else str(text) for names in columns for index, name in enumerate(names)}
 
     def _get_record_data(self, obj, columns):
         """
@@ -711,8 +709,6 @@ class ReportGenerator(ReportGeneratorAPI):
         data = {}
         group_by_val = self._get_group_by_value(obj)
         empty_group_cells = self._empty_group_cells(obj)
-        if self.group_by and not obj:
-            self._empty_group_record = data
 
         for window, window_cols in columns:
             for col_data in window_cols:
@@ -777,13 +773,17 @@ class ReportGenerator(ReportGeneratorAPI):
 
         get_record_data = self._get_record_data
         format_row = self.format_row
-        data = [format_row(get_record_data(obj, all_columns)) for obj in main_queryset]
+        obj, data = None, []
+        for obj in main_queryset:
+            data.append(format_row(get_record_data(obj, all_columns)))
+        # The records without a group value are read last, from a row object that holds nothing.
+        self._empty_group_record = data[-1] if self._empty_group_columns and obj == {} else None
         return data
 
     def split_empty_group_row(self, data):
         """Return the rows of `data` without the `empty_group_row` row, and that row in a list of its own."""
         rows = [row for row in data if row is not self._empty_group_record]
-        return rows, [row for row in data if row is self._empty_group_record]
+        return rows, [self._empty_group_record] * (len(data) - len(rows))
 
     def _default_format_row(self, row_obj):
         """

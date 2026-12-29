@@ -377,6 +377,17 @@ class ReadyMadeReportTest(EmptyGroupData):
         rows = self.cells("client__country", product_1, product_2, empty_group_row=False, **by_country)
         self.assertEqual(rows, [("US", 1, 2), ("", 4, 0), (None, 8, 16)])
 
+    def test_precomputed_crosstab_adds_only_the_rows_without_a_group(self):
+        """Two stored rows of one client and product keep the last one, as without the option."""
+        options = dict(crosstab_field="product", crosstab_columns=["quantity"], crosstab_precomputed=True)
+        self.line(self.client_a, self.product_1, day(4), 32)
+        self.line(None, self.product_1, day(4), 64)
+        names = ("name", f"quantityCT{self.product_1.pk}", f"quantityCT{self.product_2.pk}")
+        rows = self.cells(*names, columns=["name"], **options)
+        self.assertEqual(rows, [("Client A", 32, 2), ("Client B", 4, 0), ("Empty values", 72, 16)])
+        rows = self.cells(*names, columns=["name"], empty_group_row=False, **options)
+        self.assertEqual(rows, [("Client A", 32, 2), ("Client B", 4, 0)])
+
 
 class EmptyGroupRowCellsTest(EmptyGroupData):
     """The cells of the row, its text and where it stands."""
@@ -427,6 +438,12 @@ class ClientQuantitiesByDefault(ClientQuantities):
     empty_group_row = False
 
 
+class ClientQuantitiesFormatted(ClientQuantities):
+    def format_row(self, row_obj):
+        """Return a row of its own, with the name in capitals."""
+        return {**row_obj, "name": row_obj["name"].upper()}
+
+
 class EmptyGroupRowViewTest(EmptyGroupData):
     """A report view passes the option on and keeps the row last in its sorted and exported output."""
 
@@ -452,6 +469,12 @@ class EmptyGroupRowViewTest(EmptyGroupData):
                 self.assertEqual(response["data"]["name"], names)
                 self.assertEqual(response["metadata"]["empty_group_row"], 2)
 
+    def test_a_formatted_row_stays_last(self):
+        """The row a `format_row` returns is the one kept last."""
+        response = self.run_view(ClientQuantitiesFormatted, default_order_by="-quantity_sum")
+        self.assertEqual(response["data"]["name"], ["CLIENT B", "CLIENT A", "WITHOUT CLIENT"])
+        self.assertEqual(response["metadata"]["empty_group_row"], 2)
+
     def test_view_without_the_option(self):
         """A view shows the row only when its class asks for it."""
         response = self.run_view(ClientQuantitiesByDefault, default_order_by="-quantity_sum")
@@ -472,54 +495,56 @@ class EmptyGroupRowViewTest(EmptyGroupData):
 
 
 NODE_ROW_LAST_SCRIPT = """
-const [rowsJson, ...scripts] = process.argv.slice(1);
+const [responseJson, ...scripts] = process.argv.slice(1);
 global.window = global;
-global.jQuery = global.$ = () => ({text: () => ({appendTo: () => null})});
-$.fn = {dataTable: {ext: {type: {order: {}}}}};
+const tables = [];
+const element = {text: () => element, appendTo: () => null, css: () => element};
+element.DataTable = (options) => tables.push(options);
+global.jQuery = global.$ = () => element;
+$.extend = Object.assign;
+$.fn = {dataTable: {render: {text: () => ({display: (cell) => cell})}}};
 scripts.forEach((script) => require(script));
-const columns = [
-    {data: 'name', render: {display: (cell) => '<' + cell + '>'}},
-    {data: 'value', render: (cell) => cell * 2},
-];
-$.slick_reporting.datatable.keepRowLast(columns, 1);
-const rows = JSON.parse(rowsJson);
-const ordered = (column, direction) => rows
-    .map((row, index) => ({row, key: column.render(row[column.data], 'sort', row, {row: index})}))
-    .sort((a, b) => $.fn.dataTable.ext.type.order[column.type + '-' + direction](a.key, b.key))
-    .map((item) => item.row.name);
-console.log(JSON.stringify({
-    types: columns.map((column) => column.type),
-    display: [columns[0].render('a', 'display'), columns[1].render(4, 'display'), columns[0].render('a', 'filter')],
-    name: [ordered(columns[0], 'asc'), ordered(columns[0], 'desc')],
-    value: [ordered(columns[1], 'asc'), ordered(columns[1], 'desc')],
-}));
+const table = (metadata) => {
+    $.slick_reporting.datatable.initializeDataTable('table', {...JSON.parse(responseJson), metadata});
+    const options = tables.pop();
+    const flag = options.columns[2] || {render: () => null};
+    return {
+        columns: options.columns.map((column) => [column.data, column.visible, column.searchable]),
+        flags: [0, 1, 2].map((row) => flag.render(null, 'sort', {}, {row})),
+        orderFixed: options.orderFixed || null,
+    };
+};
+console.log(JSON.stringify([table({empty_group_row: 2}), table({empty_group_row: 0}), table({empty_group_row: null})]));
 """
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class TestRowLastOrdering(SimpleTestCase):
-    """The table orders its rows by a clicked column and keeps the `empty_group_row` row under them."""
+    """The table keeps the `empty_group_row` row under the others, whichever column orders it."""
 
-    def test_row_stays_last_in_both_directions(self):
-        """Texts order without their case and numbers by value; the cells still render as before."""
-        rows = [
-            {"name": "beta", "value": 10},
-            {"name": "Empty values", "value": 500},
-            {"name": "Alpha", "value": 9},
-            {"name": None, "value": 100},
-        ]
+    def test_a_hidden_column_orders_the_row_last(self):
+        """A hidden column flags the row of the response's metadata and orders before the reader's column."""
+        response = {
+            "report_slug": "sales",
+            "columns": [{"name": "name", "visible": True}, {"name": "value", "visible": True, "type": "number"}],
+            "data": {"name": ["Cairo", "Giza", "Empty values"], "value": [3, 4, 24]},
+        }
         scripts = [
             finders.find(f"slick_reporting/{name}.js") for name in ("slick_reporting", "slick_reporting.datatable")
         ]
         output = subprocess.run(
-            ["node", "-e", NODE_ROW_LAST_SCRIPT, json.dumps(rows), *scripts], capture_output=True, text=True, check=True
+            ["node", "-e", NODE_ROW_LAST_SCRIPT, json.dumps(response), *scripts],
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout
+        columns = [["name", True, None], ["value", True, None]]
+        flagged = {"columns": [*columns, [None, False, False]], "orderFixed": {"pre": [[2, "asc"]]}}
         self.assertEqual(
             json.loads(output),
-            {
-                "types": ["slick-row-last", "slick-row-last"],
-                "display": ["<a>", 8, "a"],
-                "name": [[None, "Alpha", "beta", "Empty values"], ["beta", "Alpha", None, "Empty values"]],
-                "value": [["Alpha", "beta", None, "Empty values"], [None, "beta", "Alpha", "Empty values"]],
-            },
+            [
+                {**flagged, "flags": [0, 0, 1]},
+                {**flagged, "flags": [1, 0, 0]},
+                {"columns": columns, "flags": [None, None, None], "orderFixed": None},
+            ],
         )
