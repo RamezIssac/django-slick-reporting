@@ -357,3 +357,11 @@ class ClientTransfer(models.Model):
 
     class Meta:
         verbose_name = "Transfer"
+
+
+class LazyClientSale(models.Model):
+    """A sale whose foreign key names its model as text: Django leaves ``to_fields`` as ``[None]``."""
+
+    doc_date = models.DateTimeField(_("date"), db_index=True)
+    client = models.ForeignKey("Client", on_delete=models.CASCADE)
+    value = models.DecimalField(_("value"), max_digits=19, decimal_places=2, default=0)

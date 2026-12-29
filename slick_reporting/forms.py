@@ -353,7 +353,7 @@ def report_form_factory(
 
         crosstab_field_klass = get_field_from_query_text(crosstab_model, model)
         if crosstab_field_klass.is_relation:
-            crosstab_field_related_name = crosstab_field_klass.to_fields[0]
+            crosstab_field_related_name = crosstab_field_klass.target_field.attname
         else:
             crosstab_field_related_name = crosstab_field_klass.name
 

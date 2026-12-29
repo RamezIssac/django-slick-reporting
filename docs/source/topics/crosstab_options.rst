@@ -49,13 +49,25 @@ You can also crosstab on a traversing field. In the example below we extend the 
 
 Customizing the crosstab ids
 ----------------------------
-You can set the default ids that you want to crosstab on, so the initial report, ie without user setting anything, comes out with the values you want
+You can set the default ids that you want to crosstab on, so the initial report, ie without user setting anything, comes out with the values you want.
+List them on the class with ``crosstab_ids``, or compute them per request in ``get_crosstab_ids()``:
 
 .. code-block:: python
+
+        class CrosstabWithCountries(CrosstabReport):
+            crosstab_field = "client__country"
+            crosstab_ids = ["US", "KW", "EG", "DE"]
+            crosstab_compute_remainder = True
+
 
         class CrosstabWithIds(CrosstabReport):
             def get_crosstab_ids(self):
                 return [Product.objects.first().pk, Product.objects.last().pk]
+
+The default ``get_crosstab_ids()`` returns the values the user selects in the filter form, else ``crosstab_ids``.
+``crosstab_ids_custom_filters``, when set, decides the columns over both.
+The remainder column adds up the records whose value is outside the columns: in the example above, a sale to a client
+in FR counts in the remainder, a sale to a client in EG in the EG column.
 
 
 Customizing the Crosstab Filter
