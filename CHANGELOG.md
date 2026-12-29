@@ -192,6 +192,8 @@ All notable changes to this project will be documented in this file.
 
 - **A crosstab report ignored the ``crosstab_ids`` set on its class** when the user selected no value in the filter
   form (``ReportView.get_crosstab_ids()``). It now falls back to the class's list.
+- **A crosstab with ``crosstab_ids_custom_filters`` failed when the user selected a value** in the filter form, with
+  ``ValueError: too many values to unpack``. The custom filters now decide the columns over any id list.
 - **A crosstab over a foreign key that names its model as text failed** with ``TypeError: argument of type
   'NoneType' is not iterable``. Django leaves the key's ``to_fields`` empty for ``ForeignKey("Client")``,
   ``ForeignKey("app.Model")`` and ``ForeignKey(settings.AUTH_USER_MODEL)``; the form now reads the column from the
