@@ -10,6 +10,12 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **``AskLLMView.has_access(request)`` and ``AskLLMView.get_backend()``**: a subclass of the assistant view decides who
+  may ask and which backend answers. By default ``REPORT_VIEW_ACCESS_FUNCTION`` decides and ``get_llm_backend()``
+  answers. The demo's ``demo_app/assistant.py`` lets every visitor ask within daily limits and logs each question.
+- **The demo answers visitors with DEBUG off**: its ``REPORT_VIEW_ACCESS_FUNCTION``, ``demo_app.access.every_visitor``,
+  lets every visitor read every report and ask the assistant. Before, the library default let only superusers read a
+  report, and 33 of the 35 pages linked from the start page ended in 404.
 - **ApexCharts is a built-in chart engine** next to Highcharts and Chart.js: set ``chart_engine = "apexcharts"``.
   The wrapper, ``slick_reporting/slick_reporting.apexcharts.js``, draws group-by, time series and crosstab reports
   as pie, bar, column, line and area charts, with ``plot_total`` and ``stacking``. A project ``CHARTS["apexcharts"]``
@@ -127,6 +133,14 @@ All notable changes to this project will be documented in this file.
     dropped for the label column the report adds, and ``report_slug`` is ``dynamic_report``.
   - A failing language model answers 502 with one plain sentence; error responses no longer carry the model's raw
     text.
+- **The answer stage reads each row under its column label** (``Sum value July 2026``, not ``value__sumTS20260801``),
+  and its prompt asks for the main figure and at most three supporting figures copied from the rows. On the ten demo
+  questions with reasoning off, right answers went from 7 of 10 to 9 of 10.
+- **``OpenAICompatibleBackend``'s ``timeout`` bounds the whole reply**: a reply that trickles in past it raises
+  ``TimeoutError``. Before, it bounded each socket read, and a reply sending a byte every few seconds never timed out.
+- **``OPENROUTER_DEFAULT_MODEL`` is ``nvidia/nemotron-3.5-super-vl:free``.** The old default,
+  ``nex-agi/nex-n2.5-mini:free``, is gone from OpenRouter. On the demo questions it got 10 of 10 right in 41 to 128
+  seconds, and 9 of 10 in seconds with ``"extra_payload": {"reasoning": {"effort": "none"}}``.
 - **Django 4.2 or later is required** (``install_requires`` said ``django>=2.2``; the classifiers and CI already
   start at 4.2). The CSV export uses ``django.utils.http.content_disposition_header()``, new in Django 4.2.
 - **Dependencies**: `pytz` is no longer installed (nothing imports it). The TOON prompt serializer's

@@ -1,46 +1,15 @@
 """
-Pluggable LLM backend for the natural-language reporting assistant.
-
-Configure via Django settings, e.g. OpenRouter (hosts free-tier models):
-
-    SLICK_REPORTING_SETTINGS = {
-        "LLM_BACKEND": "slick_reporting.llm.backends.OpenRouterBackend",
-        "LLM_BACKEND_OPTIONS": {
-            "model": "nex-agi/nex-n2.5-mini:free",  # any OpenRouter model id
-            # The API key is read from the OPENROUTER_API_KEY env var.
-        },
-    }
-
-or any OpenAI-compatible endpoint (OpenAI, Groq, a local llama.cpp server, ...):
-
-    SLICK_REPORTING_SETTINGS = {
-        "LLM_BACKEND": "slick_reporting.llm.backends.OpenAICompatibleBackend",
-        "LLM_BACKEND_OPTIONS": {
-            "base_url": "https://api.openai.com/v1",
-            "api_key_env": "OPENAI_API_KEY",
-            "model": "gpt-4o-mini",
-            "temperature": 0.2,
-        },
-    }
-
-If ``LLM_BACKEND`` is not set, :func:`get_llm_backend` auto-detects from the
-environment: ``OPENROUTER_API_KEY`` selects the OpenRouter backend with its
-default free model, ``OPENAI_API_KEY`` selects the OpenAI backend, otherwise
-the no-op ``EchoBackend`` is used.
-
-The configured backend class is instantiated once and must implement::
-
-    def complete(self, prompt: str) -> str:
-        ...
-
-A prompt is the full system+user text; the backend returns the assistant's
-content string.  Implementations are encouraged to raise on failure rather
-than returning an empty string.
+LLM backends for the reporting assistant: ``OpenRouterBackend``, ``OpenAICompatibleBackend`` and the no-op
+``EchoBackend``; settings examples are in docs/source/topics/llm_assistant.rst. A backend implements
+``complete(prompt: str) -> str`` and raises on failure; without ``LLM_BACKEND``, :func:`get_llm_backend` picks one
+from ``OPENROUTER_API_KEY`` or ``OPENAI_API_KEY`` in the environment.
 """
 
 import json
 import logging
 import os
+import socket
+import time
 from abc import ABC, abstractmethod
 
 from django.utils.module_loading import import_string
@@ -48,6 +17,25 @@ from django.utils.module_loading import import_string
 from ..app_settings import SLICK_REPORTING_SETTINGS
 
 logger = logging.getLogger(__name__)
+
+
+def read_within(response, deadline):
+    """Return the body of ``response``; raise TimeoutError past ``deadline`` (``time.monotonic()``), even trickling.
+
+    Before each read the socket timeout shrinks to the time left."""
+    sock = getattr(getattr(response.fp, "raw", None), "_sock", None)
+    body = bytearray()
+    try:
+        while (remaining := deadline - time.monotonic()) > 0:  # pragma: no mutate
+            if sock is not None and not response.isclosed():
+                sock.settimeout(remaining)
+            chunk = response.read1(65536)  # pragma: no mutate
+            if not chunk:
+                return bytes(body)
+            body += chunk
+    except socket.timeout:  # noqa: UP041 - on Python 3.9 not a TimeoutError
+        pass
+    raise TimeoutError("The language model's reply did not arrive within the timeout.")
 
 
 class LLMBackend(ABC):
@@ -177,8 +165,9 @@ class OpenAICompatibleBackend(LLMBackend):
             headers=headers,
         )
         timeout = self.options.get("timeout", 600)
+        deadline = time.monotonic() + timeout
         with urllib.request.urlopen(req, timeout=timeout) as response:
-            result = json.loads(response.read().decode("utf-8"))
+            result = json.loads(read_within(response, deadline).decode("utf-8"))  # pragma: no mutate
 
         message = result["choices"][0].get("message", {})
         content = message.get("content") or ""
@@ -217,11 +206,9 @@ class OpenAICompatibleBackend(LLMBackend):
         return None
 
 
-#: Model used by ``OpenRouterBackend`` when no explicit model is configured.
-#: A free-tier model so the assistant works out of the box; this one verified
-#: best against the demo evaluation set (2026-09). Free-model rosters and
-#: availability change often — browse https://openrouter.ai/models?q=free
-OPENROUTER_DEFAULT_MODEL = "nex-agi/nex-n2.5-mini:free"
+#: Model used by ``OpenRouterBackend`` when no explicit model is configured; free models come and go:
+#: https://openrouter.ai/models?q=free
+OPENROUTER_DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 
 
 class OpenRouterBackend(OpenAICompatibleBackend):

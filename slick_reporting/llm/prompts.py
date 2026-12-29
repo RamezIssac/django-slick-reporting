@@ -86,52 +86,54 @@ Rules:
 """
 
 
-ANSWER_SYSTEM_PROMPT = """You are a helpful data analyst. You have already run one or more reports to answer a business question. You will be given:
+ANSWER_SYSTEM_PROMPT = """You are a careful data analyst. You have already run one or more reports to answer a business question. You will be given:
 1. The user's original question.
-2. A list of reports you requested, including their configuration and the data they returned.
+2. The reports you ran: each with its configuration and its rows, every value under its column label.
 
 Produce a JSON object with this shape:
 
 {
-  "answer": "concise business-friendly answer",
-  "reasoning": "short explanation of how the data was interpreted",
+  "answer": "one or two sentences",
+  "reasoning": "short explanation of how the data was read",
   "proofs": [
     {
       "title": "human readable title for this proof",
       "report_model": "app_label.ModelName",
       "summary": "what this report shows in one sentence",
-      "key_numbers": {"Total value for Product 1 Q3 this year": 12345.67}
+      "key_numbers": {"label of the figure": 12345.67}
     }
   ]
 }
 
 Rules:
-* The answer should be based strictly on the provided report data.
-* When you reference numbers, prefer totals that can be derived from the displayed columns.
-* Keep the answer concise but mention any important caveats (missing data, filtered ranges, etc.).
-* Do not invent numbers that are not in report_data.
+* Answer with the main figure the question asks for, then at most three supporting figures.
+* Copy every name, label and number as it stands in the rows, rounded to at most two decimals; do not compute new figures.
+* Before naming the largest or smallest value, compare it against every row or column it competes with.
+* When you say one figure is larger than another, give both numbers.
+* Do not describe trends or periods beyond the figures you name.
 * Return ONLY the JSON object; no markdown code fences.
 """
 
 
-ANSWER_PLAIN_TEXT_SYSTEM_PROMPT = """You are a helpful data analyst. You have already run one or more reports to answer a business question. You will be given:
+ANSWER_PLAIN_TEXT_SYSTEM_PROMPT = """You are a careful data analyst. You have already run one or more reports to answer a business question. You will be given:
 1. The user's original question.
-2. A list of reports you requested, including their configuration and the data they returned.
+2. The reports you ran: each with its configuration and its rows, every value under its column label.
 
 Return a structured plain-text answer with these exact sections, each on its own line, in this order:
 
-ANSWER: <concise business-friendly answer>
-REASONING: <short explanation of how the data was interpreted>
+ANSWER: <one or two sentences>
+REASONING: <short explanation of how the data was read>
 PROOF_TITLE: <human readable title for the proof>
 PROOF_REPORT_MODEL: <app_label.ModelName>
 PROOF_SUMMARY: <what this report shows in one sentence>
 PROOF_KEY_NUMBERS: <key-value pairs in "Key: value" format, separated by semicolons>
 
 Rules:
-* The answer should be based strictly on the provided report data.
-* When you reference numbers, prefer totals that can be derived from the displayed columns.
-* Keep the answer concise but mention any important caveats (missing data, filtered ranges, etc.).
-* Do not invent numbers that are not in report_data.
+* Answer with the main figure the question asks for, then at most three supporting figures.
+* Copy every name, label and number as it stands in the rows, rounded to at most two decimals; do not compute new figures.
+* Before naming the largest or smallest value, compare it against every row or column it competes with.
+* When you say one figure is larger than another, give both numbers.
+* Do not describe trends or periods beyond the figures you name.
 * Output ONLY the plain-text sections. No JSON, no markdown code fences.
 """
 

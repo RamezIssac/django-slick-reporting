@@ -16,14 +16,15 @@ Including another URLconf
 """
 
 from django.contrib import admin
-from django.urls import include, path
+from django.urls import path
 
 from demo_app import views
 from demo_app import helpers
+from demo_app.assistant import AskTheDataView
 
 urlpatterns = helpers.get_urls_patterns() + [
     path("", views.HomeView.as_view(), name="home"),
     path("dashboard/", views.Dashboard.as_view(), name="dashboard"),
-    path("dashboard/", include("slick_reporting.llm.urls")),
+    path("dashboard/ask/", AskTheDataView.as_view(), name="ask-the-data"),
     path("admin/", admin.site.urls),
 ]

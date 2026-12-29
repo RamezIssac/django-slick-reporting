@@ -9,9 +9,11 @@ https://docs.djangoproject.com/en/4.2/topics/settings/
 For the full list of settings and their values, see
 https://docs.djangoproject.com/en/4.2/ref/settings/
 """
+
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -35,11 +37,13 @@ load_dotenv(os.getenv("DJANGO_DOTENV_PATH", BASE_DIR / ".env"))
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/4.2/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = "django-insecure-kb+5wbkzz-dxvmzs%49y07g7zkk9@30w%+u@2@d5x!)daivk&7"
-
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv("DEBUG", "True").lower() in ("true", "1", "yes")
+
+# The secret comes from the SECRET_KEY environment variable; only DEBUG falls back to a development value.
+SECRET_KEY = os.getenv("SECRET_KEY") or ("django-insecure-development-only" if DEBUG else "")
+if not SECRET_KEY:
+    raise ImproperlyConfigured("Set the SECRET_KEY environment variable: DEBUG is off.")
 
 _allowed_hosts = os.getenv("ALLOWED_HOSTS", "")
 ALLOWED_HOSTS = _allowed_hosts.split(",") if _allowed_hosts else ["*"]
@@ -164,28 +168,62 @@ LOGGING = {
         },
     },
     "loggers": {
+        # DEBUG writes whole prompts and answers to the server log.
         "slick_reporting": {
             "handlers": ["console"],
-            "level": "DEBUG",
+            "level": os.getenv("SLICK_REPORTING_LOG_LEVEL", "INFO"),
+            "propagate": False,
+        },
+        "demo_app": {
+            "handlers": ["console"],
+            "level": "INFO",
             "propagate": False,
         },
     },
 }
 
+AUTHENTICATION_BACKENDS = [
+    "django.contrib.auth.backends.ModelBackend",
+    # Every visitor may view the assistant's listed models, and nothing else.
+    "demo_app.assistant.ListedModelsViewBackend",
+]
+
+# "Ask the data" for every visitor. The OpenRouter account allows 1000 free requests a day and 20 a minute, shared
+# with another demo; a question takes 2 requests, at most MAX_REQUESTS when models refuse.
+ASK_THE_DATA = {
+    "ON": bool(os.getenv("OPENROUTER_API_KEY")),
+    "PER_VISITOR_PER_DAY": int(os.getenv("ASK_THE_DATA_PER_VISITOR", "10")),
+    "ALL_VISITORS_PER_DAY": int(os.getenv("ASK_THE_DATA_PER_DAY", "150")),
+    "PER_MINUTE": 4,
+    "IN_FLIGHT": 2,
+    "MAX_REQUESTS": 4,
+    # Seconds of model time per question, kept under a 60-second worker kill (uWSGI harakiri) with the database work.
+    "DEADLINE": 45,
+    "KEEP_DAYS": 90,
+}
+# Free OpenRouter models in the order they are asked; ids end in ":free". Free models come and go: the
+# ASK_THE_DATA_MODELS environment variable replaces the list.
+ASK_THE_DATA_MODELS = [model.strip() for model in os.getenv("ASK_THE_DATA_MODELS", "").split(",") if model.strip()] or [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+]
+
 SLICK_REPORTING_SETTINGS = {
-    # "Ask the data" assistant, powered by OpenRouter (https://openrouter.ai)
-    # using a free-tier model. Put your key in the OPENROUTER_API_KEY env var
-    # (never in this file). Override the model via SLICK_REPORTING_LLM_MODEL;
-    # browse free models at https://openrouter.ai/models?q=free
-    # nex-agi/nex-n2.5-mini:free verified best on the demo evaluation set
-    # (2026-09); google/gemma-4-31b-it:free is an alternative but its free
-    # pool is often rate-limited upstream.
-    "LLM_BACKEND": "slick_reporting.llm.backends.OpenRouterBackend",
+    # Every visitor reads the demo's reports and may ask the assistant (the library default: superusers only).
+    "REPORT_VIEW_ACCESS_FUNCTION": "demo_app.access.every_visitor",
+    # "Ask the data" on free OpenRouter models; the key comes from the OPENROUTER_API_KEY environment variable.
+    "LLM_BACKEND": "demo_app.assistant.FallbackOpenRouterBackend",
     "LLM_BACKEND_OPTIONS": {
-        "model": os.getenv("SLICK_REPORTING_LLM_MODEL", "nex-agi/nex-n2.5-mini:free"),
+        "models": ASK_THE_DATA_MODELS,
         "temperature": 0.2,
-        # Free-tier models may be briefly rate-limited upstream; give them time.
-        "timeout": 300,
+        "timeout": 30,
+        "max_requests": ASK_THE_DATA["MAX_REQUESTS"],
+        "deadline": ASK_THE_DATA["DEADLINE"],
+        # Plan without reasoning, answer with a 512-token reasoning budget: 9 of 10 demo questions right in 18 to 31
+        # seconds; reasoning on for both: 10 of 10 in 41 to 128 seconds (2026-12-28).
+        "extra_payload": {"reasoning": {"effort": "none"}},
+        "answer_extra_payload": {"reasoning": {"max_tokens": 512}},
     },
     # The only models the assistant reads, with the visitor's view permission.
     "LLM_CATALOG_MODELS": [

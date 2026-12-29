@@ -65,12 +65,12 @@ model unless told otherwise:
         "LLM_BACKEND_OPTIONS": {
             # Any OpenRouter model id; browse free ones at
             # https://openrouter.ai/models?q=free
-            # (nex-agi/nex-n2.5-mini:free verified best on the demo
-            # evaluation set as of 2026-09)
-            "model": "nex-agi/nex-n2.5-mini:free",
+            "model": "nvidia/nemotron-3.5-super-vl:free",
             "temperature": 0.2,
-            # Optional OpenRouter reasoning controls (or any extra payload keys):
-            # "extra_payload": {"reasoning": {"effort": "low"}},
+            # Reasoning off answers in seconds; on the demo questions
+            # (2026-12-28) it got 9 of 10 right, against 10 of 10 in 41 to
+            # 128 seconds with reasoning on.
+            # "extra_payload": {"reasoning": {"effort": "none"}},
             # Optional OpenRouter attribution headers:
             # "site_url": "https://your-site.example",
             # "app_name": "Your App",
@@ -225,7 +225,7 @@ captures timing information.
     python manage.py evaluate_llm \
         --api-url https://openrouter.ai/api/v1/chat/completions \
         --api-key "$OPENROUTER_API_KEY" \
-        --model nex-agi/nex-n2.5-mini:free
+        --model nvidia/nemotron-3.5-super-vl:free
 
 Writing a custom backend
 ------------------------

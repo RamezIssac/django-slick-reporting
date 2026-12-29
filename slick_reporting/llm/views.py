@@ -60,6 +60,13 @@ def complete(backend, prompt):
         raise AskFailed(502, error=BACKEND_FAILED_MESSAGE) from exc
 
 
+def answer_labels(columns):
+    """Map each column name to its label ("Sum value July 2026"); a label two columns share keeps its name too."""
+    labels = {column["name"]: str(column.get("verbose_name") or column["name"]) for column in columns}
+    shared = {label for label in labels.values() if list(labels.values()).count(label) > 1}
+    return {name: f"{label} ({name})" if label in shared else label for name, label in labels.items()}
+
+
 def llm_access_check(request):
     """Re-use the reporting access function if configured."""
     access_function = get_access_function()
@@ -77,7 +84,7 @@ class AskLLMView(View):
 
     def post(self, request, *args, **kwargs):
         started_at = time.perf_counter()
-        if not llm_access_check(request):
+        if not self.has_access(request):
             return JsonResponse({"error": "Forbidden"}, status=403)
 
         try:
@@ -89,7 +96,7 @@ class AskLLMView(View):
         if not question:
             return JsonResponse({"error": "question is required"}, status=400)
 
-        backend = get_llm_backend()
+        backend = self.get_backend()
         if backend.__class__.__name__ == "EchoBackend" and not SLICK_REPORTING_SETTINGS.get("LLM_BACKEND"):
             return JsonResponse(
                 {
@@ -120,6 +127,14 @@ class AskLLMView(View):
         }
         logger.debug("AskLLMView completed in %.3fs", duration)  # pragma: no mutate
         return JsonResponse(response_data)
+
+    def has_access(self, request):
+        """Whether ``request`` may ask; ``REPORT_VIEW_ACCESS_FUNCTION`` decides by default."""
+        return llm_access_check(request)
+
+    def get_backend(self):
+        """Return the LLM backend that answers this question."""
+        return get_llm_backend()
 
     def plan(self, request, question, backend, plain_text):
         """Stage 1: ask the LLM for a report configuration over the listed models the user may view."""
@@ -155,12 +170,14 @@ class AskLLMView(View):
             raise AskFailed(400, error="Could not run the report.", report_config=report_config) from exc
 
     def answer(self, question, report_config, report_data, backend, plain_text):
-        """Stage 3: ask the LLM to answer from the report rows; the response keeps the columnar data."""
+        """Stage 3: ask the LLM to answer from the report rows, keyed by column label; the response keeps the data."""
+        labels = answer_labels(report_data["columns"])
+        rows = ReportGenerator.columns_to_rows(report_data["data"])
         reports_for_answer = [
             {
                 "config": report_config,
-                "data": ReportGenerator.columns_to_rows(report_data["data"]),
-                "columns": report_data["columns"],
+                "data": [{labels.get(name, name): value for name, value in row.items()} for row in rows],
+                "columns": list(labels.values()),
             }
         ]
         answer_response_text = complete(backend, answer_prompt(question, reports_for_answer, plain_text=plain_text))

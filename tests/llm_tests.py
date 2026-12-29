@@ -1,5 +1,8 @@
 import json
 import os
+import socket
+import threading
+import time
 from typing import ClassVar
 from unittest.mock import patch
 
@@ -7,6 +10,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path, include
+from django.utils.translation import gettext_lazy
 
 from slick_reporting.llm import prompts
 from slick_reporting.llm.backends import (
@@ -26,6 +30,7 @@ from slick_reporting.llm.executor import (
     run_llm_report_config,
 )
 from slick_reporting.llm.introspection import build_reporting_catalog, get_catalog_models, resolve_aggregation_method
+from slick_reporting.llm.views import AskLLMView, answer_labels
 from tests.tests import BaseTestData, columnar_to_rows, year
 from tests.models import Client, Product, SimpleSales
 
@@ -359,12 +364,15 @@ class ReportConfigExecutionTests(BaseTestData, TestCase):
 class _FakeHTTPResponse:
     """Minimal context-manager response for mocked urllib.request.urlopen calls."""
 
+    fp = None
+
     def __init__(self, payload):
-        self._payload = payload
+        self._body = json.dumps(payload).encode("utf-8")
         self.status = 200
 
-    def read(self):
-        return json.dumps(self._payload).encode("utf-8")
+    def read1(self, size):
+        chunk, self._body = self._body[:size], self._body[size:]
+        return chunk
 
     def __enter__(self):
         return self
@@ -383,11 +391,7 @@ class BackendTests(TestCase):
         self.assertEqual(backend.complete("hello"), "hello")
 
     def test_openai_backend_payload(self):
-        with patch("urllib.request.urlopen") as mock_urlopen:
-            mock_response = mock_urlopen.return_value.__enter__.return_value
-            mock_response.read.return_value = json.dumps({"choices": [{"message": {"content": '{"a": 1}'}}]}).encode(
-                "utf-8"
-            )
+        with patch("urllib.request.urlopen", return_value=_chat_response('{"a": 1}')):
             backend = OpenAICompatibleBackend(
                 api_url="https://api.example.com/v1/chat/completions",
                 api_key="test-key",
@@ -465,6 +469,59 @@ class BackendTests(TestCase):
         self.assertEqual(
             captured["payload"]["messages"], [{"role": "user", "content": "Return the JSON configuration."}]
         )
+
+    def test_reply_trickling_past_the_timeout_raises(self):
+        """``timeout`` bounds the whole reply: a byte every 0.1 s does not keep it alive."""
+
+        class Trickle(_FakeHTTPResponse):
+            def read1(self, size):
+                time.sleep(0.1)
+                return b" "
+
+        backend = OpenRouterBackend(api_key="or-key", model="m", timeout=0.3)
+        started = time.monotonic()
+        message = "^The language model's reply did not arrive within the timeout[.]$"
+        with patch("urllib.request.urlopen", return_value=Trickle({})), self.assertRaisesRegex(TimeoutError, message):
+            backend.complete("hi")
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_reply_stalling_after_a_late_byte_ends_at_the_timeout(self):
+        """A real server sends one byte at 0.8 s and stalls: the reply ends at the 1 s timeout, not one read later."""
+        server = socket.create_server(("127.0.0.1", 0))
+        stop = threading.Event()
+
+        def serve():
+            connection, _ = server.accept()
+            connection.recv(65536)
+            connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
+            time.sleep(0.8)
+            connection.sendall(b" ")
+            stop.wait(3)
+            connection.close()
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        url = f"http://127.0.0.1:{server.getsockname()[1]}/v1"
+        backend = OpenAICompatibleBackend(base_url=url, model="m", api_key="k", timeout=1)
+        started = time.monotonic()
+        try:
+            with self.assertRaises(TimeoutError):
+                backend.complete("hi")
+            self.assertLess(time.monotonic() - started, 1.4)
+        finally:
+            stop.set()
+            thread.join()
+            server.close()
+
+    def test_reply_in_chunks_is_read_whole(self):
+        """A reply arriving in several chunks within the timeout is joined."""
+
+        class Chunks(_FakeHTTPResponse):
+            def read1(self, size):
+                return super().read1(7)
+
+        with patch("urllib.request.urlopen", return_value=Chunks({"choices": [{"message": {"content": "whole"}}]})):
+            self.assertEqual(OpenRouterBackend(api_key="or-key", model="m").complete("hi"), "whole")
 
     def test_openrouter_backend_null_content(self):
         # Some providers return explicit null content; treat it as empty text.
@@ -654,6 +711,41 @@ class AskLLMViewTests(BaseTestData, TestCase):
         self.assertTrue(calls[1].startswith(prompts.ANSWER_SYSTEM_PROMPT))
         self.assertTrue(all("User question: Sales per product?" in call for call in calls))
         self.assertIn('"report_model": "tests.SimpleSales"', calls[1])
+
+    def test_answer_rows_are_keyed_by_column_label(self):
+        """The answer prompt names each monthly value by its period label, not by the TS column name."""
+        plan = {
+            "report": {
+                **self.SALES_PLAN["report"],
+                "date_field": "doc_date",
+                "start_date": "2020-01-01",
+                "end_date": "2020-03-31",
+                "time_series_pattern": "monthly",
+                "time_series_columns": [{"method": "Sum", "field": "value", "name": "value__sum"}],
+            }
+        }
+        backend, calls = self.recording_backend(json.dumps(plan), json.dumps({"answer": "A"}))
+        self.assertEqual(self.ask(backend).status_code, 200)
+        self.assertIn("January 2020", calls[1])
+        self.assertNotIn("value__sumTS", calls[1])
+        self.assertIn('"data": [', calls[1])
+
+    def test_answer_row_key_without_a_column_keeps_its_name(self):
+        """A row value with no column entry stays under its own name in the answer prompt."""
+        backend, calls = self.recording_backend("", json.dumps({"answer": "A"}))
+        report_data = {"columns": [{"name": "a", "verbose_name": "Total"}], "data": {"a": [1], "extra": [2]}}
+        AskLLMView().answer("q?", {}, report_data, backend, False)
+        self.assertIn('"Total": 1', calls[0])
+        self.assertIn('"extra": 2', calls[0])
+
+    def test_answer_labels(self):
+        """Labels are strings; a label two columns share keeps each column's name."""
+        columns = [
+            {"name": "a", "verbose_name": gettext_lazy("Total")},
+            {"name": "b", "verbose_name": "Total"},
+            {"name": "c", "verbose_name": ""},
+        ]
+        self.assertEqual(answer_labels(columns), {"a": "Total (a)", "b": "Total (b)", "c": "c"})
 
     @override_settings(SLICK_REPORTING_SETTINGS={**ASSISTANT_SETTINGS, "LLM_PLAIN_TEXT_RESPONSE": True})
     def test_plain_text_mode(self):

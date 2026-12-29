@@ -51,7 +51,8 @@ class ProductSales(ReportView):
     columns = [
         "name",
         ComputationField.create(
-            Sum, "value",
+            Sum,
+            "value",
             name="value__sum",
             verbose_name="Total sold $",
         ),
@@ -59,7 +60,8 @@ class ProductSales(ReportView):
 
     chart_settings = [
         Chart(
-            "Total sold $", Chart.BAR,
+            "Total sold $",
+            Chart.BAR,
             data_source=["value__sum"],
             title_source=["name"],
         ),
@@ -94,12 +96,13 @@ Filter form, chart, sortable table and CSV export — all generated from the cla
 class ClientSales(ReportView):
     report_model = SalesTransaction
     date_field = "date"
-    group_by = "client"   # ← the only change
+    group_by = "client"  # ← the only change
 
     columns = [
         "name",
         ComputationField.create(
-            Sum, "value",
+            Sum,
+            "value",
             name="value__sum",
             verbose_name="Total sold $",
         ),
@@ -107,7 +110,8 @@ class ClientSales(ReportView):
 
     chart_settings = [
         Chart(
-            "Total sold $", Chart.BAR,
+            "Total sold $",
+            Chart.BAR,
             data_source=["value__sum"],
             title_source=["name"],
         ),
@@ -139,9 +143,10 @@ class MonthlyProductSales(ReportView):
     columns = ["name"]
 
     time_series_pattern = "monthly"  # ← new
-    time_series_columns = [          # ← new
+    time_series_columns = [  # ← new
         ComputationField.create(
-            Sum, "value",
+            Sum,
+            "value",
             name="value__sum",
             verbose_name="Total sold $",
         ),
@@ -149,7 +154,8 @@ class MonthlyProductSales(ReportView):
 
     chart_settings = [
         Chart(
-            "Total sold $", Chart.LINE,
+            "Total sold $",
+            Chart.LINE,
             data_source=["value__sum"],
             title_source=["name"],
         ),
@@ -184,7 +190,8 @@ class ProductSalesCrosstab(ReportView):
     crosstab_field = "client"
     crosstab_columns = [
         ComputationField.create(
-            Sum, "value",
+            Sum,
+            "value",
             name="value__sum",
             verbose_name="Total sold $",
         ),
@@ -194,7 +201,8 @@ class ProductSalesCrosstab(ReportView):
         "name",
         "__crosstab__",
         ComputationField.create(
-            Sum, "value",
+            Sum,
+            "value",
             name="value__total",
             verbose_name="Total",
         ),
@@ -324,10 +332,14 @@ python manage.py create_entries   # generates demo data
 python manage.py runserver
 ```
 
+With `DEBUG=False` the demo starts only with a `SECRET_KEY` environment variable.
+
 To try the **Ask the data** assistant, put an [OpenRouter](https://openrouter.ai) key in the
-`OPENROUTER_API_KEY` environment variable (a `demo_proj/.env` file works too). The demo defaults to the
-free-tier model `nex-agi/nex-n2.5-mini:free`; switch models with the `SLICK_REPORTING_LLM_MODEL`
-environment variable — e.g. `SLICK_REPORTING_LLM_MODEL=google/gemma-4-31b-it:free python manage.py runserver`.
+`OPENROUTER_API_KEY` environment variable (a `demo_proj/.env` file works too). The demo asks free-tier models in
+turn, starting with `nvidia/nemotron-3.5-super-vl:free`; replace the list with the `ASK_THE_DATA_MODELS`
+environment variable, e.g. `ASK_THE_DATA_MODELS=nvidia/nemotron-3.5-lightning:free python manage.py runserver`.
+Every visitor may ask 10 questions a day, 150 for all visitors together (`ASK_THE_DATA_PER_VISITOR`,
+`ASK_THE_DATA_PER_DAY`); the questions are logged under "Assistant questions" in the admin for 90 days.
 Browse free models at [openrouter.ai/models](https://openrouter.ai/models?q=free).
 
 ## Documentation
