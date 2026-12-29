@@ -265,3 +265,38 @@ msgstr "مشاركة"
 #: views.py:531
 msgid "Unknown parameter."
 msgstr "معامل غير معروف."
+
+#: dynamic_report.py:73
+#, python-brace-format
+msgid "Total {field}"
+msgstr "إجمالي {field}"
+
+#: dynamic_report.py:74
+#, python-brace-format
+msgid "Average {field}"
+msgstr "متوسط {field}"
+
+#: dynamic_report.py:75
+#, python-brace-format
+msgid "Lowest {field}"
+msgstr "{field} الأقل"
+
+#: dynamic_report.py:76
+#, python-brace-format
+msgid "Highest {field}"
+msgstr "{field} الأعلى"
+
+#: dynamic_report.py:78
+#, python-brace-format
+msgid "Earliest {field}"
+msgstr "{field} الأقدم"
+
+#: dynamic_report.py:78
+#, python-brace-format
+msgid "Latest {field}"
+msgstr "{field} الأحدث"
+
+#: dynamic_report.py:235
+#, python-brace-format
+msgid "Number of {rows}"
+msgstr "عدد {rows}"

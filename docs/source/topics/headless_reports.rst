@@ -163,6 +163,17 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
     ``Sum`` and ``Count`` columns are summable. ``Min`` and ``Max`` take a numeric, date or text field: on a
     date or text field the column carries that type (``date``, ``datetime`` or ``text`` in
     ``compact_response()``) and a cell without rows is empty.
+
+    A computation column without ``verbose_name`` is titled from its method and the field's own verbose name,
+    in the reader's language: ``Total value``, ``Average price``, ``Lowest price``, ``Highest price``, and
+    ``Earliest date`` / ``Latest date`` for a ``Min`` / ``Max`` of a date. ``Count`` names the counted rows,
+    the ``report_model`` plural or the model past a reverse relation: ``Number of sales``. The relations on
+    the path, and the field ``Count`` reads when it is not the primary key, follow in brackets; a reverse
+    relation from a model that relates back twice adds the field it comes through. For example, on a ``Sale``
+    model with plural "sales", ``{"method": "Sum", "field": "order__value"}`` is ``Total value (order)``,
+    ``{"method": "Count", "field": "client"}`` is ``Number of sales (client)``, and in Arabic
+    ``{"method": "Sum", "field": "value"}`` reads ``إجمالي القيمة``. Period and crosstab headings start with
+    the title (``Total value January 2026``).
 ``date_field``, ``start_date``, ``end_date``
     ``date_field`` is a date or datetime field path; the dates are ISO strings and a date-only ``end_date``
     covers the whole day. Missing dates take the report defaults.

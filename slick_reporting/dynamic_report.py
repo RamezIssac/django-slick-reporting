@@ -17,7 +17,19 @@ from django.core.exceptions import (
     PermissionDenied,
     ValidationError,
 )
-from django.db.models import CharField, DateField, ForeignKey, IntegerField, Model, Q, QuerySet, TextField
+from django.db.models import (
+    CharField,
+    DateField,
+    ForeignKey,
+    ForeignObjectRel,
+    IntegerField,
+    Model,
+    Q,
+    QuerySet,
+    TextField,
+)
+from django.utils.text import format_lazy
+from django.utils.translation import gettext_lazy as _
 
 from .app_settings import get_end_date, get_start_date
 from .fields import ComputationField
@@ -67,6 +79,13 @@ SUMMABLE_METHODS = {"Sum", "Count"}
 NUMERIC_ONLY_METHODS = {"Sum", "Avg"}
 VALUE_FIELDS = (DateField, CharField, TextField)
 COLUMN_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+TITLES = {
+    "Sum": _("Total {field}"),
+    "Avg": _("Average {field}"),
+    "Min": _("Lowest {field}"),
+    "Max": _("Highest {field}"),
+}
+DATE_TITLES = {**TITLES, "Min": _("Earliest {field}"), "Max": _("Latest {field}")}
 
 _computation_schema = {
     "type": "object",
@@ -205,6 +224,53 @@ def _value_type(method, field, path):
     if not isinstance(field, VALUE_FIELDS):
         return None, f"{method} needs a number, date or text field; '{path}' is a {field_type}."
     return field_type, None
+
+
+def _relation_label(relation):
+    """Name a relation in a title: a field by its verbose name, a reverse relation by its model, with the field it
+    comes back through when that model relates back more than once: 'Transfer from warehouse'."""
+    if not isinstance(relation, ForeignObjectRel):
+        return relation.verbose_name
+    related = relation.related_model
+    back = [f for f in related._meta.get_fields() if not f.auto_created and f.related_model is relation.model]
+    if len(back) > 1:
+        return format_lazy("{} {}", related._meta.verbose_name, relation.field.verbose_name)
+    return related._meta.verbose_name
+
+
+def _title_relations(report_model, method, relation_names):
+    """Follow ``relation_names`` from ``report_model``; return the model reached, the model whose rows a Count
+    counts, and the labels of the relations a title shows."""
+    model = rows_model = report_model
+    relations = []
+    for name in relation_names:
+        relation = model._meta.get_field(name)
+        model, label = relation.related_model, _relation_label(relation)
+        if method == "Count" and (relation.one_to_many or relation.many_to_many):
+            # Past a to-many relation, Count counts that model's rows; a first hop the rows already name is left out.
+            rows_model = model
+            if not relations and label == model._meta.verbose_name:
+                continue
+        relations.append(label)
+    return model, rows_model, relations
+
+
+def _computation_title(report_model, method, path):
+    """Return the lazy title of ``method`` over ``path`` on a validated path: 'Total value', 'Number of sales'.
+    The relations on the path, or the counted field, follow in brackets: 'Total value (order)'."""
+    *relation_names, field_name = path.split("__")
+    model, rows_model, relations = _title_relations(report_model, method, relation_names)
+    field = model._meta.get_field(field_name)
+    if method == "Count":
+        title = format_lazy(_("Number of {rows}"), rows=rows_model._meta.verbose_name_plural)
+        if not (field.primary_key and model is rows_model):
+            relations.append(field.verbose_name)
+    else:
+        templates = DATE_TITLES if isinstance(field, DateField) else TITLES
+        title = format_lazy(templates[method], field=field.verbose_name)
+    if relations:
+        title = format_lazy("{} (" + " / ".join(["{}"] * len(relations)) + ")", title, *relations)
+    return title
 
 
 def _series_periods(start_date, end_date, pattern, cap):
@@ -348,34 +414,39 @@ class _SpecValidator:
             self.relations[relation_path] = field.related_model
         return True
 
+    def named_computation(self, report_model, column, key):
+        """Validate a computation named by string: one declared in columns, or a registered field and the
+        fields it requires; return it, or None after recording an error."""
+        if column in self.declared:
+            return self.declared[column]
+        if column not in field_registry.get_all_report_fields_names():
+            self.add_error(key, f"'{column}' is not named in columns or registered.", code="unknown_field")
+            return None
+        pending, seen = [field_registry.get_field_by_name(column)], set()
+        while pending:
+            klass = pending.pop()
+            seen.add(klass)  # pragma: no mutate
+            # A registered field may read its own model, which must pass the same checks.
+            own_queryset = getattr(klass, "queryset", None)  # pragma: no mutate
+            field_model = klass.report_model or (own_queryset.model if own_queryset is not None else report_model)
+            if field_model is not report_model and not self.check_model(field_model, key):
+                return None
+            if field_model is not report_model and field_model in self.scoped_models:
+                self.add_error(
+                    key,
+                    f"'{column}' reads {_label(field_model)}, which has a base queryset.",
+                    code="model_not_allowed",
+                )
+                return None
+            prefix = "" if field_model is report_model else None
+            self.resolve_path(field_model, klass.calculation_field, key, prefix)
+            pending.extend(required for required in klass._get_required_classes() if required not in seen)
+        return column
+
     def computation(self, report_model, column, key):
         """Validate a computation column; return a ComputationField class name or config dict."""
         if isinstance(column, str):
-            if column in self.declared:
-                return self.declared[column]
-            if column not in field_registry.get_all_report_fields_names():
-                self.add_error(key, f"'{column}' is not named in columns or registered.", code="unknown_field")
-                return None
-            pending, seen = [field_registry.get_field_by_name(column)], set()
-            while pending:
-                klass = pending.pop()
-                seen.add(klass)
-                # A registered field may read its own model, which must pass the same checks.
-                own_queryset = getattr(klass, "queryset", None)
-                field_model = klass.report_model or (own_queryset.model if own_queryset is not None else report_model)
-                if field_model is not report_model and not self.check_model(field_model, key):
-                    return None
-                if field_model is not report_model and field_model in self.scoped_models:
-                    self.add_error(
-                        key,
-                        f"'{column}' reads {_label(field_model)}, which has a base queryset.",
-                        code="model_not_allowed",
-                    )
-                    return None
-                prefix = "" if field_model is report_model else None
-                self.resolve_path(field_model, klass.calculation_field, key, prefix)
-                pending.extend(required for required in klass._get_required_classes() if required not in seen)
-            return column
+            return self.named_computation(report_model, column, key)
         if not isinstance(column, dict):
             self.add_error(key, f"Expected a computation object, got {column!r}.")
             return None
@@ -398,7 +469,13 @@ class _SpecValidator:
         if not isinstance(name, str) or not COLUMN_NAME_PATTERN.match(name):
             self.add_error(key, f"Column name {name!r} must be a Python identifier.")
             return None
-        return {**column, "name": name, "is_summable": method in SUMMABLE_METHODS, "type": value_type}
+        return {
+            **column,
+            "name": name,
+            "verbose_name": column.get("verbose_name") or _computation_title(report_model, method, column["field"]),
+            "is_summable": method in SUMMABLE_METHODS,
+            "type": value_type,
+        }
 
     def computations(self, report_model, key, required=False):
         columns = self.spec.get(key) or []

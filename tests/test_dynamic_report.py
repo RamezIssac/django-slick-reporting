@@ -1,12 +1,16 @@
 import json
 
 import datetime
+import pickle
 from unittest import mock
 
 from django.contrib.auth.models import Permission, User
-from django.db.models import CASCADE, Max, Min, OneToOneField, Sum
+from django.db.models import CASCADE, Count, Max, Min, OneToOneField, Sum
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
 from django.test import RequestFactory, TestCase, modify_settings
+from django.utils import translation
+from django.utils.functional import lazy
+from django.utils.translation import get_language
 
 from slick_reporting.fields import ComputationField
 from slick_reporting.dynamic_report import (
@@ -501,6 +505,46 @@ class FlaggedSalesTotal(ComputationField):
     calculation_method = Sum
 
 
+class FlaggedSalesQuerysetTotal(ComputationField):
+    """A registered total that reads its model from its own queryset."""
+
+    name = "__flagged_sales_queryset_total__"
+    queryset = SalesWithFlag.objects.all()
+    calculation_field = "value"
+    calculation_method = Sum
+
+
+class SalesWithClientCount(ComputationField):
+    """A registered count on the report model through the client relation."""
+
+    name = "__sales_with_client_count__"
+    calculation_field = "client__id"
+    calculation_method = Count
+
+
+class FlaggedClientCount(ComputationField):
+    """A registered count on another model through its client relation."""
+
+    name = "__flagged_client_count__"
+    report_model = SalesWithFlag
+    calculation_field = "client__id"
+    calculation_method = Count
+
+
+class MissingPathTotal(ComputationField):
+    """A registered total on a field the report model does not have."""
+
+    name = "__missing_path_total__"
+    calculation_field = "missing"
+
+
+class NeedsFlaggedTotal(ComputationField):
+    """A registered total that requires a field reading another model."""
+
+    name = "__needs_flagged_total__"
+    requires = [FlaggedSalesTotal]
+
+
 class DynamicReportEdgeCasesTest(BaseTestData, TestCase):
     def setUp(self):
         self.request = RequestFactory().get("/")
@@ -554,6 +598,51 @@ class DynamicReportEdgeCasesTest(BaseTestData, TestCase):
         spec = {"report_model": "tests.SimpleSales", "columns": ["__flagged_sales_total__"]}
         self.assert_spec_error(spec, "columns", "model_not_allowed")
         self.assertTrue(self.run_spec(spec, allowed_models=ALLOWED + ["tests.SalesWithFlag"])["data"])
+
+    def test_registered_field_reading_a_scoped_or_own_queryset_model_is_checked(self):
+        """A registered field reading a model with a base queryset, or a model of its own queryset, is refused."""
+        for field in (FlaggedSalesTotal, FlaggedSalesQuerysetTotal):
+            field_registry.register(field)
+            self.addCleanup(field_registry.unregister, field)
+        spec = {"report_model": "tests.SimpleSales", "columns": ["__flagged_sales_total__"]}
+        with self.assertRaises(ValidationError) as caught:
+            run_dynamic_report(
+                spec,
+                self.request,
+                allowed_models=[*ALLOWED, "tests.SalesWithFlag"],
+                base_querysets={"tests.SalesWithFlag": SalesWithFlag.objects.all()},
+            )
+        [error] = caught.exception.error_dict["columns"]
+        message = "'__flagged_sales_total__' reads tests.SalesWithFlag, which has a base queryset."
+        self.assertEqual((error.code, error.message), ("model_not_allowed", message))
+        own_queryset = {"report_model": "tests.SimpleSales", "columns": ["__flagged_sales_queryset_total__"]}
+        self.assert_spec_error(own_queryset, "columns", "model_not_allowed")
+
+    def test_registered_field_path_on_the_report_model_follows_the_scope(self):
+        """The relation a registered field's path crosses on the report model is scoped like a spec path."""
+        field_registry.register(SalesWithClientCount)
+        self.addCleanup(field_registry.unregister, SalesWithClientCount)
+        spec = {"report_model": "tests.SimpleSales", "columns": ["__sales_with_client_count__"]}
+        scoped = {Client: Client.objects.exclude(pk=self.client3.pk)}
+        response = run_dynamic_report(spec, self.request, allowed_models=ALLOWED, base_querysets=scoped)
+        self.assertEqual(compact_response(response)["rows"], [["6"]])
+
+    def test_registered_field_paths_and_requirements_are_checked(self):
+        """A registered field's own path, a path on another model into a scoped one, and its requires are checked."""
+        for field in (FlaggedSalesTotal, FlaggedClientCount, MissingPathTotal, NeedsFlaggedTotal):
+            field_registry.register(field)
+            self.addCleanup(field_registry.unregister, field)
+        spec = {"report_model": "tests.SimpleSales", "columns": ["__missing_path_total__"]}
+        self.assert_spec_error(spec, "columns", "unknown_field")
+        self.assert_spec_error({**spec, "columns": ["__needs_flagged_total__"]}, "columns", "model_not_allowed")
+        with self.assertRaises(ValidationError) as caught:
+            run_dynamic_report(
+                {**spec, "columns": ["__flagged_client_count__"]},
+                self.request,
+                allowed_models=[*ALLOWED, "tests.SalesWithFlag"],
+                base_querysets={Client: Client.objects.exclude(pk=self.client3.pk)},
+            )
+        self.assertEqual([error.code for error in caught.exception.error_dict["columns"]], ["model_not_allowed"])
 
     def test_computed_column_cap(self):
         spec = {
@@ -858,3 +947,154 @@ class DynamicReportNamedErrorsTest(BaseTestData, TestCase):
         with self.assertRaises(ValidationError) as caught:
             run_dynamic_report(spec, self.request, allowed_models=ALLOWED, max_time_series_periods=2)
         self.assertEqual(caught.exception.error_dict["time_series_pattern"][0].code, "too_many_periods")
+
+
+def _by_language(**titles):
+    """A lazy text that reads ``titles[language]``, English when the language has none."""
+    return lazy(lambda: titles.get(get_language(), titles["en"]), str)()
+
+
+class DynamicReportTitlesTest(BaseTestData, TestCase):
+    """A computation without a verbose_name is titled from its method and field, in the reader's language."""
+
+    def setUp(self):
+        """A request from the test user."""
+        self.request = RequestFactory().post("/mcp/")
+        self.request.user = self.user
+
+    def run_spec(self, spec, allowed_models=ALLOWED):
+        """Run ``spec`` on the sales, client and product models."""
+        return run_dynamic_report(spec, self.request, allowed_models=allowed_models)
+
+    def labels(self, report_model, columns, allowed_models=ALLOWED, **spec):
+        """The column titles of a report on ``report_model`` with ``columns``."""
+        response = self.run_spec({"report_model": report_model, "columns": columns, **spec}, allowed_models)
+        return [column["label"] for column in compact_response(response)["columns"]]
+
+    def test_each_method_names_the_field(self):
+        """Sum, Avg, Min and Max name the field, Min and Max of a date say earliest and latest, Count the rows."""
+        columns = [
+            {"method": "Sum", "field": "value"},
+            {"method": "Avg", "field": "value"},
+            {"method": "Min", "field": "price"},
+            {"method": "Max", "field": "price"},
+            {"method": "Min", "field": "doc_date"},
+            {"method": "Max", "field": "doc_date"},
+            {"method": "Count", "field": "id"},
+            {"method": "Count", "field": "client"},
+        ]
+        self.assertEqual(
+            self.labels("tests.SimpleSales", columns),
+            [
+                "Total value",
+                "Average value",
+                "Lowest price",
+                "Highest price",
+                "Earliest date",
+                "Latest date",
+                "Number of Sales",
+                "Number of Sales (client)",
+            ],
+        )
+
+    def test_a_relation_path_names_its_relations(self):
+        """Forward and reverse relations follow in brackets; past a reverse relation Count counts its rows."""
+        columns = [
+            {"method": "Min", "field": "client__name"},
+            {"method": "Max", "field": "client__contact__address"},
+        ]
+        allowed = [*ALLOWED, "tests.Contact"]
+        self.assertEqual(
+            self.labels("tests.SimpleSales", columns, allowed_models=allowed),
+            ["Lowest Name (client)", "Highest Name (client / contact)"],
+        )
+        reverse = [
+            {"method": "Sum", "field": "simplesales__value"},
+            {"method": "Count", "field": "simplesales__id"},
+            {"method": "Count", "field": "simplesales__product"},
+        ]
+        self.assertEqual(
+            self.labels("tests.Client", reverse),
+            ["Total value (Sale)", "Number of Sales", "Number of Sales (product)"],
+        )
+
+    def test_columns_on_different_paths_get_different_titles(self):
+        """A count past a later to-many hop, and two reverse relations from one model, keep their relations apart."""
+        counts = [{"method": "Count", "field": "id"}, {"method": "Count", "field": "client__simplesales__id"}]
+        self.assertEqual(
+            self.labels("tests.SimpleSales", counts), ["Number of Sales", "Number of Sales (client / Sale)"]
+        )
+        transfers = [
+            {"method": "Sum", "field": "transfers_out__quantity"},
+            {"method": "Sum", "field": "transfers_in__quantity"},
+            {"method": "Count", "field": "transfers_in__id"},
+            {"method": "Count", "field": "simplesales__product__id"},
+        ]
+        self.assertEqual(
+            self.labels("tests.Client", transfers, allowed_models=[*ALLOWED, "tests.ClientTransfer"]),
+            [
+                "Total quantity (Transfer from client)",
+                "Total quantity (Transfer to client)",
+                "Number of Transfers (Transfer to client)",
+                "Number of Sales (product / ID)",
+            ],
+        )
+
+    def test_a_given_title_wins_and_an_empty_one_falls_back(self):
+        """A verbose_name in the spec is the title; an empty one gets the default."""
+        columns = [VALUE_SUM, {"method": "Sum", "field": "value", "name": "untitled", "verbose_name": ""}]
+        self.assertEqual(self.labels("tests.SimpleSales", columns), ["Sales", "Total value"])
+
+    def test_titles_follow_the_reader_language(self):
+        """A title read later, or after a pickle round trip, is in the language active at reading."""
+        value = mock.patch.object(
+            SimpleSales._meta.get_field("value"), "verbose_name", _by_language(en="value", ar="القيمة")
+        )
+        plural = mock.patch.object(SimpleSales._meta, "verbose_name_plural", _by_language(en="Sales", ar="المبيعات"))
+        spec = {
+            "report_model": "tests.SimpleSales",
+            "columns": [{"method": "Sum", "field": "value"}, {"method": "Count", "field": "id"}],
+        }
+        with value, plural:
+            with translation.override("en"):
+                titles = [column["verbose_name"] for column in self.run_spec(spec)["columns"]]
+                self.assertEqual([str(title) for title in titles], ["Total value", "Number of Sales"])
+            with translation.override("ar"):
+                self.assertEqual([str(title) for title in titles], ["إجمالي القيمة", "عدد المبيعات"])
+        spec = {"report_model": "tests.SimpleSales", "columns": [{"method": "Avg", "field": "price"}]}
+        title = pickle.loads(pickle.dumps(self.run_spec(spec)["columns"][0]["verbose_name"]))
+        with translation.override("ar"):
+            self.assertEqual(str(title), "متوسط price")
+        with translation.override("de"):
+            self.assertEqual(str(title), "Durchschnitt price")
+
+    def test_time_series_and_crosstab_columns_carry_the_title(self):
+        """Period and crosstab headings start with the default title, also for a column named by reference."""
+        total = {"method": "Sum", "field": "value"}
+        series = {
+            "date_field": "doc_date",
+            "start_date": f"{year}-01-01",
+            "end_date": f"{year}-02-28",
+            "time_series_pattern": "monthly",
+        }
+        self.assertEqual(
+            self.labels("tests.SimpleSales", [], time_series_columns=[total], **series),
+            [f"Total value January {year}", f"Total value February {year}"],
+        )
+        with translation.override("ar"):
+            self.assertEqual(
+                self.labels("tests.SimpleSales", [], time_series_columns=[total], **series)[0],
+                f"إجمالي value يناير {year}",
+            )
+        crosstab = {"group_by": "product", "crosstab_field": "client"}
+        by_name = self.labels("tests.SimpleSales", ["name", total], crosstab_columns=["sum__value"], **crosstab)
+        self.assertEqual(
+            by_name, ["Name", "Total value", "Total value Client 1", "Total value Client 2", "Total value Client 3"]
+        )
+        self.assertEqual(
+            by_name[2:], self.labels("tests.SimpleSales", ["name"], crosstab_columns=[total], **crosstab)[1:]
+        )
+
+    def test_a_computation_built_in_python_keeps_its_title(self):
+        """ComputationField.create keeps its 'Sum value' title."""
+        self.assertEqual(ComputationField.create(Sum, "value", name="titles_sum_value").verbose_name, "Sum value")
