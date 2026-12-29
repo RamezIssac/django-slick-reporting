@@ -62,7 +62,7 @@ class PrecomputedLazyClientCrosstab(LazyClientCrosstab):
     crosstab_precomputed = True
 
 
-class CrosstabViewTest(BaseTestData, TestCase):
+class CrosstabViewTestBase(BaseTestData, TestCase):
     def get(self, view_class, data=None, **headers):
         """Run ``view_class`` on a GET request as the superuser and return the response."""
         request = RequestFactory().get("/", data=data or {}, **headers)
@@ -71,10 +71,16 @@ class CrosstabViewTest(BaseTestData, TestCase):
         self.assertEqual(response.status_code, 200)
         return response
 
-    def get_ajax_columns(self, view_class, data=None):
-        """The column names of the AJAX response's data."""
+    def get_ajax_rows(self, view_class, data=None):
+        """The rows of the AJAX response."""
         response = self.get(view_class, data, HTTP_X_REQUESTED_WITH="XMLHttpRequest")
-        return list(json.loads(response.content)["data"])
+        return ReportGenerator.columns_to_rows(json.loads(response.content)["data"])
+
+
+class CrosstabViewTest(CrosstabViewTestBase):
+    def get_ajax_columns(self, view_class, data=None):
+        """The column names of the AJAX response's first row."""
+        return list(self.get_ajax_rows(view_class, data)[0])
 
     def test_class_crosstab_ids_apply_without_a_selection(self):
         columns = self.get_ajax_columns(SalesPerSexCrosstab)
@@ -85,8 +91,7 @@ class CrosstabViewTest(BaseTestData, TestCase):
         self.assertEqual(columns, ["name", "__total__CTOTHER", "__total__CT----"])
 
     def test_the_remainder_holds_what_the_class_list_leaves_out(self):
-        response = self.get(SalesPerSexCrosstab, HTTP_X_REQUESTED_WITH="XMLHttpRequest")
-        rows = ReportGenerator.columns_to_rows(json.loads(response.content)["data"])
+        rows = self.get_ajax_rows(SalesPerSexCrosstab)
         expected = SalesPerSexCrosstab.report_generator_class(
             SimpleSales,
             date_field="doc_date",
@@ -107,9 +112,7 @@ class CrosstabViewTest(BaseTestData, TestCase):
         class WithAbsentId(PrecomputedSalesPerSexCrosstab):
             crosstab_ids = ["FEMALE", "NOBODY"]
 
-        response = self.get(WithAbsentId, HTTP_X_REQUESTED_WITH="XMLHttpRequest")
-        rows = ReportGenerator.columns_to_rows(json.loads(response.content)["data"])
-        self.assertEqual([list(row) for row in rows], [["name", "valueCTFEMALE", "valueCTNOBODY"]])
+        self.assertEqual(self.get_ajax_columns(WithAbsentId), ["name", "valueCTFEMALE", "valueCTNOBODY"])
 
     def test_custom_filters_win_over_the_class_list(self):
         columns = self.get_ajax_columns(CustomFiltersOverClassIds)
@@ -125,24 +128,14 @@ class CrosstabViewTest(BaseTestData, TestCase):
             self.assertIn(header, html)
 
 
-class LazyForeignKeyCrosstabTest(BaseTestData, TestCase):
+class LazyForeignKeyCrosstabTest(CrosstabViewTestBase):
     def setUp(self):
         LazyClientSale.objects.create(doc_date=datetime.datetime(year, 1, 2), client=self.client1, value=10)
         LazyClientSale.objects.create(doc_date=datetime.datetime(year, 1, 3), client=self.client2, value=5)
 
-    def get(self, view_class, data, **headers):
-        """Run ``view_class`` on a GET request as the superuser and return the response."""
-        request = RequestFactory().get("/", data=data, **headers)
-        request.user = self.user
-        response = view_class.as_view()(request)
-        self.assertEqual(response.status_code, 200)
-        return response
-
     def get_rows(self, view_class, data):
         """The rows of the AJAX response, keyed by client name."""
-        response = self.get(view_class, data, HTTP_X_REQUESTED_WITH="XMLHttpRequest")
-        rows = ReportGenerator.columns_to_rows(json.loads(response.content)["data"])
-        return {row.pop("name"): row for row in rows}
+        return {row.pop("name"): row for row in self.get_ajax_rows(view_class, data)}
 
     def test_selection_and_remainder(self):
         rows = self.get_rows(LazyClientCrosstab, {"client_id": [self.client1.pk]})
