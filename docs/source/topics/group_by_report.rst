@@ -69,6 +69,57 @@ Example:
         group_by = "product__product_category"  # Note the traversing
 
 
+.. _empty_group_row_topic:
+
+Records without a group value
+-----------------------------
+
+A record can have no value in the group field: a sale without a store, a client without a country. A report
+grouped by a relation has no row for such records, and its total is short by their sum.
+
+``empty_group_row = True`` adds one row for them, after the other rows. It holds the records whose group field is
+null or an empty text, added together. Zero is a value and keeps its own row. The row is there only when the
+filtered data has such records, and a filter on the group field that names records leaves it out.
+
+.. code-block:: python
+
+    class SalesByStore(ReportView):
+        report_model = SalesTransaction
+        date_field = "date"
+        group_by = "store"
+        empty_group_row = True  # or the row's text: _("Without store")
+
+        columns = ["name", ComputationField.create(Sum, "value", name="value__sum")]
+
+For example, five sales: 100 and 200 in the Cairo store, 50 in the Giza store, 30 and 20 without a store.
+
+==============  ==========
+Store           value__sum
+==============  ==========
+Cairo                  300
+Giza                    50
+Empty values            50
+**Total**              400
+==============  ==========
+
+Without the option the report shows Cairo and Giza and a total of 350.
+
+* The row reads "Empty values", the ``empty_values`` entry of the ``MESSAGES`` setting, in the active language. A text
+  in ``empty_group_row`` names it for one report.
+* The text stands in the group's own column, else in the first column read from the database. The other columns of
+  the related record, its method and attribute columns included, are empty.
+* The row counts in the table footer, the charts, the CSV file and the print like any other row. It stays last when
+  the rows are ordered, by ``default_order_by`` or by a click on a column heading, and ``limit_records`` cuts it
+  first. ``metadata["empty_group_row"]`` of the response is its row index, or ``None``.
+* Time series, crosstab and balance columns hold the row's own values. In a precomputed crosstab, the stored values
+  of a null group and of an empty text group are added.
+* With a list ``group_by``, a group field without a value reads the text in its first column, and such combinations
+  order after the others of their level. These rows order like any other row afterwards.
+* The row costs one query when ``group_by`` is a relation, none otherwise.
+
+Reports from a spec (``run_dynamic_report``, see :ref:`headless_reports`) and the reports the assistant plans always
+show the row. A report class shows it when it sets ``empty_group_row``.
+
 .. _group_by_several_fields_topic:
 
 Group by several fields
@@ -93,7 +144,8 @@ filtered data, ordered by those fields, and every computation field is computed 
         ]
 
 Each item in the list can be a field on the report model or a traversing field (``"client__country"``).
-A combination whose value is empty (a null foreign key) is a row of its own.
+A combination whose value is empty (a null foreign key) is a row of its own; ``empty_group_row`` names it, see
+:ref:`empty_group_row_topic`.
 
 Note: name database columns as report model paths that start at a group field (``client__name``), not as fields of
 one group model (``name``), because a list has no single group model. A column that starts elsewhere, or that crosses

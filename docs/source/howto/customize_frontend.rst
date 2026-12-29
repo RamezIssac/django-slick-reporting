@@ -72,6 +72,8 @@ Let's have a look
             "crosstab_model": "",
             "crosstab_column_names": [],
             "crosstab_column_verbose_names": [],
+            # The index of the row of the records without a group value (``empty_group_row``), or None.
+            "empty_group_row": None,
         },
         # A mirror of the set charts_settings on the ReportView
         # ``ReportView`` populates the id and the `engine_name' if not set

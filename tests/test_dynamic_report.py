@@ -83,7 +83,8 @@ class DynamicReportTest(BaseTestData, TestCase):
         clients_by_contact = {"report_model": "tests.Client", "group_by": "contact", "columns": [count]}
         labels = [str(client.contact) for client in (self.client1, self.client2, self.client3)]
         response = self.run_spec(clients_by_contact, allowed_models=allowed)
-        self.assertEqual(response["data"], {"group_label": labels, "count__id": [1, 1, 1]})
+        labels.append("Empty values")  # the client without a contact
+        self.assertEqual(response["data"], {"group_label": labels, "count__id": [1, 1, 1, 1]})
 
     def test_totals_row_without_group_by_and_avg_is_not_summed(self):
         spec = {

@@ -8,7 +8,22 @@ All notable changes to this project will be documented in this file.
 > ``end_date_field_name`` counts a record in a period only when it starts and ends inside that period, and this stays
 > the default. ``date_filter = "overlap"`` counts the record in every period it is active.
 
+> **Note on dynamic reports grouped by an optional field:** a report from a spec (``run_dynamic_report``) and a report
+> the assistant plans now show a last row, "Empty values", for the records without a value in the ``group_by`` field.
+> Grouped by a relation, such a report had no row for them: its total is higher from this version on, and complete.
+> Report classes are unchanged until they set ``empty_group_row``.
+
 ### Added
+
+- **``empty_group_row``: a row for the records without a group value.** ``empty_group_row = True`` on a ``ReportView``
+  or a ``ReportGenerator`` adds one last row, "Empty values", for the records whose ``group_by`` field is null or an
+  empty text, added together; zero keeps its own row. A text names the row for one report
+  (``empty_group_row = _("Without store")``), and ``MESSAGES["empty_values"]`` for the project. The row is there only
+  when the filtered data has such records, counts in the footer, charts, CSV and print, and stays last when the rows
+  are ordered; ``metadata["empty_group_row"]`` is its index. It works with a relation, a relation with a
+  ``to_field``, a traversing field, text, number, date and choice fields, a list ``group_by``, time series,
+  crosstab, precomputed crosstab and balance columns. Off by default; one more query when ``group_by`` is a
+  relation. A dynamic spec takes the row's text in ``empty_group_row``.
 
 - **``AskLLMView.has_access(request)`` and ``AskLLMView.get_backend()``**: a subclass of the assistant view decides who
   may ask and which backend answers. By default ``REPORT_VIEW_ACCESS_FUNCTION`` decides and ``get_llm_backend()``
@@ -167,6 +182,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A report grouped by a relation with a ``to_field`` showed 0 in every computed column.** The rows were looked up
+  by the related record's primary key while the values were grouped by the ``to_field`` value. They are now looked up
+  by the key the relation points to.
+
 - **A monthly or yearly period that does not start on the 1st is named by its dates.** Each period starts on the day
   of the month the report starts on, and its column was named after the month it starts in: a monthly report from
   27 December 2025 to 26 December 2026 showed "December 2025" to "November 2026", the last column holding
@@ -305,6 +324,8 @@ All notable changes to this project will be documented in this file.
 ### Removed
 
 - The unused ``ReportGenerator`` attributes ``_prepared_results`` and ``existing_dependencies``.
+- ``ReportGenerator.get_primary_key_name()``, which has no caller: a group row is looked up by the field its relation
+  points to.
 
 
 ## [1.5.1] - 2026-11-18

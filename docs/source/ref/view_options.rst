@@ -332,6 +332,13 @@ raises ``ImproperlyConfigured``.
     because every declared column gets a total.
 
 
+``empty_group_row``
+-------------------
+
+``True`` adds a last row for the records without a value in the ``group_by`` field (null or an empty text), named
+"Empty values"; a text adds it under that text. Default ``False``. See :ref:`empty_group_row_topic`.
+
+
 ``limit_records``
 -----------------
 

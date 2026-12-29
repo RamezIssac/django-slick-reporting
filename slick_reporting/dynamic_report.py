@@ -127,6 +127,11 @@ DYNAMIC_REPORT_SPEC_SCHEMA = {
             "description": "Field path on report_model to group rows by. Rows start with the group's label "
             "column: the group_by value, else the related model's 'name' or its text ('group_label').",
         },
+        "empty_group_row": {
+            "type": "string",
+            "description": "The text of the last row, which holds the rows without a group_by value (null or an "
+            "empty text) when there are any; default: 'Empty values'.",
+        },
         "columns": {
             "type": "array",
             "description": "Field paths (on the group_by related model when group_by is a foreign key, else on "
@@ -747,6 +752,16 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
     return kind, config, validator.relations, series_periods
 
 
+def _empty_group_row(spec, kind):
+    """Return the generator's ``empty_group_row`` for the spec: its text, or True for the default one.
+    Raise for a value that is not a text, and for a text on a list report."""
+    text = spec.get("empty_group_row")
+    if text is not None and (kind == "list" or not isinstance(text, str)):
+        message = "Expected a text, on an 'aggregate' report."
+        raise ValidationError({"empty_group_row": ValidationError(message, code="invalid")})
+    return text or True
+
+
 class _DynamicReportGenerator(ReportGenerator):
     """Without crosstab_ids, pivots on the crosstab values in the report rows; labels relations with str()."""
 
@@ -810,6 +825,7 @@ def run_dynamic_report(
         spec, request, allowed_models, excluded_models, max_time_series_periods, scopes
     )
     report_model = config["report_model"]
+    config["empty_group_row"] = _empty_group_row(spec, kind)
     try:
         main_queryset = scopes.get(report_model, report_model._default_manager.all())
         scope = Q()

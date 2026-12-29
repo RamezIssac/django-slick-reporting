@@ -138,6 +138,17 @@
     }
 
 
+    function keepRowLast(datatableOptions, rowIndex) {
+        // A hidden column flags the row `rowIndex`, metadata.empty_group_row; it orders first, under every ordering
+        datatableOptions.columns.push({
+            data: null, visible: false, searchable: false,
+            render: function (cellData, type, row, meta) {
+                return meta.row === rowIndex ? 1 : 0;
+            }
+        });
+        datatableOptions.orderFixed = {pre: [[datatableOptions.columns.length - 1, 'asc']]};
+    }
+
     function initializeReportDatatable(tableSelector, data, extraOptions) {
         tableSelector = typeof tableSelector != 'undefined' ? tableSelector : '.datatable';
         extraOptions = typeof extraOptions != 'undefined' ? extraOptions : {};
@@ -165,6 +176,8 @@
         // datatables.net expects row-oriented data; convert the columnar response data
         datatableOptions.data = $.slick_reporting.dataToRows(data);
         datatableOptions.columns = getDatatableColumns(data);
+        let emptyGroupRow = (data.metadata || {}).empty_group_row;
+        if (typeof emptyGroupRow === 'number') keepRowLast(datatableOptions, emptyGroupRow);
         datatableOptions.initComplete = function (settings, json) {
             // A wide table scrolls inside its own box, or inside the one DataTables builds for scrollX and scrollY.
             let scrollBox = settings.nScrollBody ? $(settings.nScrollBody).parent()

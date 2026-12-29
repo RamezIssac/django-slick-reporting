@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-25 09:16-0600\n"
+"POT-Creation-Date: 2026-12-29 19:22+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -42,98 +42,137 @@ msgid "No data to display"
 msgstr "Keine Daten vorhanden"
 
 #: app_settings.py:128
+msgid "Empty values"
+msgstr "Leere Werte"
+
+#: app_settings.py:129
 msgid "Chart could not be loaded:"
 msgstr "Das Diagramm konnte nicht geladen werden:"
 
-#: app_settings.py:129
+#: app_settings.py:130
 msgid "Menu"
 msgstr "Menü"
 
-#: app_settings.py:130
+#: app_settings.py:131
 msgid "Download SVG"
 msgstr "SVG herunterladen"
 
-#: app_settings.py:131
+#: app_settings.py:132
 msgid "Download PNG"
 msgstr "PNG herunterladen"
 
-#: app_settings.py:132
+#: app_settings.py:133
 msgid "Download CSV"
 msgstr "CSV herunterladen"
 
-#: app_settings.py:133
+#: app_settings.py:134
 msgid "Zoom In"
 msgstr "Vergrößern"
 
-#: app_settings.py:134
+#: app_settings.py:135
 msgid "Zoom Out"
 msgstr "Verkleinern"
 
-#: app_settings.py:135
+#: app_settings.py:136
 msgid "Selection Zoom"
 msgstr "Auswahl vergrößern"
 
-#: app_settings.py:136
+#: app_settings.py:137
 msgid "Panning"
 msgstr "Verschieben"
 
-#: app_settings.py:137
+#: app_settings.py:138
 msgid "Reset Zoom"
 msgstr "Zoom zurücksetzen"
 
-#: app_settings.py:147
+#: app_settings.py:148
 msgid "Search:"
 msgstr "Suchen:"
 
-#: app_settings.py:148
+#: app_settings.py:149
 msgid "Show _MENU_ entries"
 msgstr "_MENU_ Einträge anzeigen"
 
-#: app_settings.py:149
+#: app_settings.py:150
 msgid "Showing _START_ to _END_ of _TOTAL_ entries"
 msgstr "_START_ bis _END_ von _TOTAL_ Einträgen"
 
-#: app_settings.py:150
+#: app_settings.py:151
 msgid "Showing 0 to 0 of 0 entries"
 msgstr "0 bis 0 von 0 Einträgen"
 
-#: app_settings.py:151
+#: app_settings.py:152
 msgid "(filtered from _MAX_ total entries)"
 msgstr "(gefiltert aus _MAX_ Einträgen)"
 
-#: app_settings.py:152
+#: app_settings.py:153
 msgid "No matching records found"
 msgstr "Keine passenden Einträge gefunden"
 
-#: app_settings.py:153
+#: app_settings.py:154
 msgid "No data available in table"
 msgstr "Keine Daten in der Tabelle vorhanden"
 
-#: app_settings.py:154
+#: app_settings.py:155
 msgid "Loading..."
 msgstr "Wird geladen..."
 
-#: app_settings.py:155
+#: app_settings.py:156
 msgid "Processing..."
 msgstr "Bitte warten..."
 
-#: app_settings.py:156
+#: app_settings.py:157
 msgid "First"
 msgstr "Erste"
 
-#: app_settings.py:156
+#: app_settings.py:157
 msgid "Last"
 msgstr "Letzte"
 
-#: app_settings.py:156
+#: app_settings.py:157
 msgid "Next"
 msgstr "Nächste"
 
-#: app_settings.py:156
+#: app_settings.py:157
 msgid "Previous"
 msgstr "Zurück"
 
-#: fields.py:375
+#: dynamic_report.py:83
+#, python-brace-format
+msgid "Total {field}"
+msgstr "Summe {field}"
+
+#: dynamic_report.py:84
+#, python-brace-format
+msgid "Average {field}"
+msgstr "Durchschnitt {field}"
+
+#: dynamic_report.py:85
+#, python-brace-format
+msgid "Lowest {field}"
+msgstr "Minimum {field}"
+
+#: dynamic_report.py:86
+#, python-brace-format
+msgid "Highest {field}"
+msgstr "Maximum {field}"
+
+#: dynamic_report.py:88
+#, python-brace-format
+msgid "Earliest {field}"
+msgstr "Minimum {field}"
+
+#: dynamic_report.py:88
+#, python-brace-format
+msgid "Latest {field}"
+msgstr "Maximum {field}"
+
+#: dynamic_report.py:270
+#, python-brace-format
+msgid "Number of {rows}"
+msgstr "Anzahl {rows}"
+
+#: fields.py:422
 msgid "The remainder"
 msgstr "Der Rest"
 
@@ -146,47 +185,47 @@ msgstr "%(start)s bis %(end)s"
 msgid "Week"
 msgstr "Woche"
 
-#: fields.py:407
+#: fields.py:463
 msgid "opening balance"
 msgstr "Eröffnungssaldo"
 
-#: fields.py:440
+#: fields.py:496
 msgid "Sum of value"
 msgstr "Wertsumme"
 
-#: fields.py:448
+#: fields.py:504
 msgid "Closing Total"
 msgstr "Abschlusssumme"
 
-#: fields.py:464
+#: fields.py:520
 msgid "%"
 msgstr "%"
 
-#: fields.py:475
+#: fields.py:531
 msgid "Credit"
 msgstr "Haben"
 
-#: fields.py:488
+#: fields.py:544
 msgid "Debit"
 msgstr "Soll"
 
-#: fields.py:498
+#: fields.py:554
 msgid "Credit QTY"
 msgstr "Haben-Menge"
 
-#: fields.py:511
+#: fields.py:567
 msgid "Debit QTY"
 msgstr "Soll-Menge"
 
-#: fields.py:521
+#: fields.py:577
 msgid "Total QTY"
 msgstr "Gesamtmenge"
 
-#: fields.py:531
+#: fields.py:587
 msgid "Opening QTY"
 msgstr "Eröffnungsmenge"
 
-#: fields.py:541
+#: fields.py:597
 msgid "Closing QTY"
 msgstr "Abschlussmenge"
 
@@ -222,22 +261,22 @@ msgstr "Periodenmuster"
 msgid "Display the crosstab remainder"
 msgstr "Kreuztabellen-Rest anzeigen"
 
-#: generator.py:1112
+#: generator.py:1208
 #, python-format
 msgid "From %(start)s to %(end)s"
 msgstr "Von %(start)s bis %(end)s"
 
-#: generator.py:1114
+#: generator.py:1210
 #, python-format
 msgid "As of %(end)s"
 msgstr "Stand %(end)s"
 
-#: generator.py:1116
+#: generator.py:1212
 #, python-format
 msgid "From %(start)s"
 msgstr "Ab %(start)s"
 
-#: generator.py:1118
+#: generator.py:1214
 msgid "All time"
 msgstr "Gesamter Zeitraum"
 
@@ -261,41 +300,6 @@ msgstr "Kopiert!"
 msgid "Share"
 msgstr "Teilen"
 
-#: views.py:531
+#: views.py:533
 msgid "Unknown parameter."
 msgstr "Unbekannter Parameter."
-
-#: dynamic_report.py:73
-#, python-brace-format
-msgid "Total {field}"
-msgstr "Summe {field}"
-
-#: dynamic_report.py:74
-#, python-brace-format
-msgid "Average {field}"
-msgstr "Durchschnitt {field}"
-
-#: dynamic_report.py:75
-#, python-brace-format
-msgid "Lowest {field}"
-msgstr "Minimum {field}"
-
-#: dynamic_report.py:76
-#, python-brace-format
-msgid "Highest {field}"
-msgstr "Maximum {field}"
-
-#: dynamic_report.py:78
-#, python-brace-format
-msgid "Earliest {field}"
-msgstr "Minimum {field}"
-
-#: dynamic_report.py:78
-#, python-brace-format
-msgid "Latest {field}"
-msgstr "Maximum {field}"
-
-#: dynamic_report.py:235
-#, python-brace-format
-msgid "Number of {rows}"
-msgstr "Anzahl {rows}"
