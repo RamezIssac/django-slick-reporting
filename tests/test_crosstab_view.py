@@ -118,6 +118,19 @@ class CrosstabViewTest(CrosstabViewTestBase):
         columns = self.get_ajax_columns(CustomFiltersOverClassIds)
         self.assertEqual(columns, ["name", "__total__CT0", "__total__CT1"])
 
+    def test_custom_filters_win_over_a_selection(self):
+        columns = self.get_ajax_columns(CustomFiltersOverClassIds, {"sex": ["OTHER"]})
+        self.assertEqual(columns, ["name", "__total__CT0", "__total__CT1"])
+
+    def test_the_hook_returns_a_list_without_a_class_list_or_selection(self):
+        class ExtendsTheHook(SalesPerSexCrosstab):
+            crosstab_ids = None
+
+            def get_crosstab_ids(self):
+                return [*super().get_crosstab_ids(), "MALE"]
+
+        self.assertEqual(self.get_ajax_columns(ExtendsTheHook), ["name", "__total__CTMALE", "__total__CT----"])
+
     def test_csv_and_print_keep_the_class_list(self):
         expected = ["Sum of value client__sex FEMALE", "Sum of value client__sex MALE", "The remainder"]
         response = self.get(SalesPerSexCrosstab, {"_export": "csv"})

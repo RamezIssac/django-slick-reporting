@@ -397,7 +397,7 @@ class ReportViewBase(ReportGeneratorAPI, UserPassesTestMixin, FormView):
         """
         Hook to get the crosstab ids: the form's selection, else the class's ``crosstab_ids``.
         """
-        return self.form.get_crosstab_ids() or self.crosstab_ids
+        return self.form.get_crosstab_ids() or self.crosstab_ids or []
 
     def get_group_by_custom_querysets(self):
         return self.group_by_custom_querysets
