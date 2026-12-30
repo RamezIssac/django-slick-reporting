@@ -1099,7 +1099,7 @@ class ReportGenerator(ReportGeneratorAPI):
 
         report_columns = self.crosstab_columns or []
 
-        ids = list(self.crosstab_ids) or list(self.crosstab_ids_custom_filters)
+        ids = list(self.crosstab_ids_custom_filters) or list(self.crosstab_ids)
         if self.crosstab_compute_remainder and not self.crosstab_ids_custom_filters:
             ids.append("----")
         output_cols = []

@@ -13,6 +13,14 @@ All notable changes to this project will be documented in this file.
 > Grouped by a relation, such a report had no row for them: its total is higher from this version on, and complete.
 > Report classes are unchanged until they set ``empty_group_row``.
 
+> **Note on crosstab reports with ``crosstab_ids`` on the class:** a ``ReportView`` that sets ``crosstab_ids`` now
+> shows those columns when the user selects no value in the filter form: on first load, in the dashboard widget, in
+> CSV and in print. Before, the empty selection replaced the list and such a report showed the remainder column
+> alone, holding every record. From this version the remainder holds only the values outside the list. A
+> precomputed crosstab (``crosstab_precomputed = True``) with ``crosstab_ids`` showed a column for every value in the
+> data and now shows the listed values only. A value the user selects still wins over the list, and
+> ``crosstab_ids_custom_filters`` still wins over both.
+
 ### Added
 
 - **``empty_group_row``: a row for the records without a group value.** ``empty_group_row = True`` on a ``ReportView``
@@ -181,6 +189,15 @@ All notable changes to this project will be documented in this file.
   ``ComputationField.create()``, keep "Sum value".
 
 ### Fixed
+
+- **A crosstab report ignored the ``crosstab_ids`` set on its class** when the user selected no value in the filter
+  form (``ReportView.get_crosstab_ids()``). It now falls back to the class's list.
+- **A crosstab with ``crosstab_ids_custom_filters`` failed when the user selected a value** in the filter form, with
+  ``ValueError: too many values to unpack``. The custom filters now decide the columns over any id list.
+- **A crosstab over a foreign key that names its model as text failed** with ``TypeError: argument of type
+  'NoneType' is not iterable``. Django leaves the key's ``to_fields`` empty for ``ForeignKey("Client")``,
+  ``ForeignKey("app.Model")`` and ``ForeignKey(settings.AUTH_USER_MODEL)``; the form now reads the column from the
+  key's target field.
 
 - **A report grouped by a relation with a ``to_field`` showed 0 in every computed column.** The rows were looked up
   by the related record's primary key while the values were grouped by the ``to_field`` value. They are now looked up
