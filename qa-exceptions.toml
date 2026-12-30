@@ -11,3 +11,15 @@ function = "slick_reporting/forms.py::report_form_factory"
 rule = "PLR0917"
 reason = "Public form factory, called by keyword from ReportView; its 15 positional parameters predate qa-gates and group_by joins them as a keyword with a default. Making them keyword-only breaks positional callers and needs a deprecation release."
 date = 2026-12-30
+
+[[exception]]
+function = "slick_reporting/dynamic_report.py::run_dynamic_report"
+rule = "PLR0917"
+reason = "Public entry point with 6 positional parameters since before this change, which edits one default. Making them keyword-only breaks positional callers and needs a deprecation release."
+date = 2026-12-30
+
+[[exception]]
+function = "slick_reporting/dynamic_report.py::_clean_spec"
+rule = "QA601"
+reason = "Scored 99 on develop with no baseline entry; this change lowers it to 85. Splitting the rest by report kind is a refactor of its own."
+date = 2026-12-30

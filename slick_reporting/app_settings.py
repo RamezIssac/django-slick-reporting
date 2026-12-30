@@ -126,6 +126,8 @@ SLICK_REPORTING_SETTINGS_DEFAULT = {
         "values": _("Values"),
         "no_data": _("No data to display"),
         "empty_values": _("Empty values"),
+        "yes": _("Yes"),
+        "no": _("No"),
         "chart_error": _("Chart could not be loaded:"),
         "chart_menu": _("Menu"),
         "download_svg": _("Download SVG"),
@@ -142,6 +144,8 @@ SLICK_REPORTING_SETTINGS_DEFAULT = {
         "use_locale": True,
         "thousands_separator": ",",
     },
+    # The most periods a time series of a dynamic report may have; 366 holds a daily split of a leap year.
+    "MAX_TIME_SERIES_PERIODS": 366,
     "REPORT_VIEW_ACCESS_FUNCTION": "slick_reporting.helpers.user_test_function",
     # DataTables' `language` option, https://datatables.net/reference/option/language; a project value replaces it.
     "DATATABLE_LANGUAGE": {

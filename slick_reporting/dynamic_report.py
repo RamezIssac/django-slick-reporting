@@ -18,6 +18,7 @@ from django.core.exceptions import (
     ValidationError,
 )
 from django.db.models import (
+    BooleanField,
     CharField,
     DateField,
     ForeignKey,
@@ -28,10 +29,11 @@ from django.db.models import (
     QuerySet,
     TextField,
 )
+from django.utils.hashable import make_hashable
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 
-from .app_settings import get_end_date, get_start_date
+from .app_settings import SLICK_REPORTING_SETTINGS, SLICK_REPORTING_SETTINGS_DEFAULT, get_end_date, get_start_date
 from .fields import ComputationField
 from .generator import TIME_SERIES_DELTAS, ListViewReportGenerator, ReportGenerator
 from .helpers import NUMBER_COLUMN_TYPES, end_of_day_if_date_only, get_field_from_query_text
@@ -47,7 +49,7 @@ __all__ = [
 ]
 
 DEFAULT_EXCLUDED_MODELS = ("auth", "sessions")
-MAX_TIME_SERIES_PERIODS = 120
+MAX_TIME_SERIES_PERIODS = SLICK_REPORTING_SETTINGS_DEFAULT["MAX_TIME_SERIES_PERIODS"]
 MAX_CROSSTAB_IDS = 50
 MAX_COMPUTED_COLUMNS = 500
 FILTER_LOOKUPS = {
@@ -107,6 +109,16 @@ _computation_column_schema = {
         {"type": "string", "description": "A computation name from columns, or a registered one, e.g. '__total__'."},
     ]
 }
+_list_column_schema = {
+    "type": "object",
+    "description": "A titled column of a 'list' report.",
+    "properties": {
+        "field": {"type": "string", "description": "Field path on report_model, e.g. 'client__name'."},
+        "verbose_name": {"type": "string", "description": "The column's title; default: the field's own name."},
+    },
+    "required": ["field"],
+    "additionalProperties": False,
+}
 _scalar_schema = {"type": ["string", "number", "integer", "boolean", "null"]}
 
 DYNAMIC_REPORT_SPEC_SCHEMA = {
@@ -132,11 +144,24 @@ DYNAMIC_REPORT_SPEC_SCHEMA = {
             "description": "The text of the last row, which holds the rows without a group_by value (null or an "
             "empty text) when there are any; default: 'Empty values'.",
         },
+        "choice_labels": {
+            "type": "boolean",
+            "default": False,
+            "description": "Show the values of choice and yes/no fields by their label, in the reader's language "
+            "('Done', 'Yes'), not as stored ('done', true). Filters and crosstab_ids take the stored value.",
+        },
         "columns": {
             "type": "array",
             "description": "Field paths (on the group_by related model when group_by is a foreign key, else on "
-            "report_model) and computation columns. A 'list' report takes field paths only.",
-            "items": {"oneOf": [{"type": "string"}, _computation_schema]},
+            "report_model) and computation columns. A 'list' report takes field paths, plain or titled.",
+            # Readers take the methods from the first object here: _computation_schema stays before the others.
+            "items": {"oneOf": [{"type": "string"}, _computation_schema, _list_column_schema]},
+        },
+        "total_columns": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Names of the numeric columns of a 'list' report to total over all its rows, also when "
+            "fewer rows are shown. An 'aggregate' report totals its Sum and Count columns by itself.",
         },
         "date_field": {"type": "string", "description": "Date or datetime field path used by the date range."},
         "start_date": {"type": "string", "format": "date-time"},
@@ -298,9 +323,12 @@ class _ValueField(ComputationField):
 
 
 def _build_field(column):
-    """Build the computation field of a cleaned column; one carrying a ``type`` is a ``_ValueField``."""
+    """Build the computation field of a cleaned column; one carrying a ``type`` is a ``_ValueField``.
+    A field path or a list column stays as it is."""
+    if not isinstance(column, dict):
+        return column
     klass = _build_computation_field(column)
-    if isinstance(column, dict) and column["type"]:
+    if column["type"]:
         klass = type(klass.__name__, (_ValueField, klass), {"type": column["type"]})
     return klass
 
@@ -493,6 +521,51 @@ class _SpecValidator:
         self.check_unique_names(cleaned, key)
         return cleaned
 
+    def list_column(self, report_model, column):
+        """Validate a list report's column, a field path or ``{"field", "verbose_name"}``; return it as the
+        generator takes it: the path, or the path and its options when it has a title of its own."""
+        if isinstance(column, str):
+            path, title = column, None
+        elif isinstance(column, dict) and "field" in column and set(column) <= set(_list_column_schema["properties"]):
+            path, title = column["field"], column.get("verbose_name")
+        else:
+            message = "A 'list' report takes field paths, or {'field': <path>, 'verbose_name': <title>}"
+            self.add_error("columns", f"{message}, got {column!r}.")
+            return None
+        if title is not None and not isinstance(title, str):
+            self.add_error("columns", f"The verbose_name of '{path}' must be a text, got {title!r}.")
+        if self.resolve_path(report_model, path, "columns") is None:
+            return None
+        return (path, {"verbose_name": title}) if title else path
+
+    def list_columns(self, report_model, columns):
+        """Validate the keys and the columns of a list report; return its columns and the ones to total."""
+        for key in ("group_by", "time_series_pattern", "crosstab_field", *TIME_SERIES_KEYS, *CROSSTAB_KEYS):
+            if self.spec.get(key):
+                self.add_error(key, "A 'list' report takes columns, total_columns, dates and filters only.")
+        if not columns:
+            self.add_error("columns", "At least one column is required.", code="required")
+        cleaned = [self.list_column(report_model, column) for column in columns]
+        paths = [column[0] if isinstance(column, tuple) else column for column in cleaned]
+        self.check_unique_names(paths, "columns")
+        return {"columns": cleaned, "total_columns": self.total_columns(report_model, paths)}
+
+    def total_columns(self, report_model, paths):
+        """Validate the names of the list columns to total, numeric ones among ``paths``; return them."""
+        names = self.spec.get("total_columns") or []
+        if not isinstance(names, list):
+            self.add_error("total_columns", "Expected a list of column names.")
+            return []
+        for name in names:
+            if name is None or name not in paths:
+                self.add_error("total_columns", f"{name!r} is not one of the columns.")
+                continue
+            field = get_field_from_query_text(name, report_model)
+            error = _value_type("Sum", field, name)[1]
+            if error or field.choices:
+                self.add_error("total_columns", error or f"'{name}' holds choices, which do not add up.")
+        return names
+
     def check_unique_names(self, columns, key):
         seen = set()
         for column in columns:
@@ -502,6 +575,13 @@ class _SpecValidator:
             if name in seen:
                 self.add_error(key, f"Column name {name!r} is used more than once.")
             seen.add(name)
+
+    def boolean(self, key):
+        """Return the spec's true or false under ``key``, false by default; any other value is an error."""
+        value = self.spec.get(key, False)
+        if not isinstance(value, bool):
+            self.add_error(key, "Expected true or false.")
+        return value
 
     def date(self, key):
         value = self.spec.get(key)
@@ -656,6 +736,7 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
         "start_date": start_date,
         "end_date": end_date,
         "kwargs_filters": filters,
+        "choice_labels": validator.boolean("choice_labels"),
     }
     series_periods = 1
     columns = spec.get("columns") or []
@@ -664,19 +745,11 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
         columns = []
 
     if kind == "list":
-        for key in ("group_by", "time_series_pattern", "crosstab_field", *TIME_SERIES_KEYS, *CROSSTAB_KEYS):
-            if spec.get(key):
-                validator.add_error(key, "A 'list' report takes columns, dates and filters only.")
-        if not columns:
-            validator.add_error("columns", "At least one column is required.", code="required")
-        for column in columns:
-            if not isinstance(column, str):
-                validator.add_error("columns", f"A 'list' report takes field paths only, got {column!r}.")
-            else:
-                validator.resolve_path(report_model, column, "columns")
-        validator.check_unique_names([column for column in columns if isinstance(column, str)], "columns")
-        config["columns"] = columns
+        config.update(validator.list_columns(report_model, columns))
     else:
+        if spec.get("total_columns"):
+            message = "An 'aggregate' report totals its Sum and Count columns; total_columns is for a 'list' report."
+            validator.add_error("total_columns", message)
         group_by = spec.get("group_by") or None
         group_by_field = validator.resolve_path(report_model, group_by, "group_by") if group_by else None
         if group_by_field is not None and "__" not in group_by:
@@ -737,13 +810,10 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
 
         if crosstab_field:
             field = validator.resolve_path(report_model, crosstab_field, "crosstab_field")
-            remainder = spec.get("crosstab_compute_remainder", False)
-            if not isinstance(remainder, bool):
-                validator.add_error("crosstab_compute_remainder", "Expected true or false.")
             config.update(
                 crosstab_field=crosstab_field,
                 crosstab_ids=validator.crosstab_ids(field, crosstab_field),
-                crosstab_compute_remainder=remainder,
+                crosstab_compute_remainder=validator.boolean("crosstab_compute_remainder"),
                 crosstab_columns=validator.computations(report_model, "crosstab_columns", required=True),
             )
 
@@ -762,11 +832,46 @@ def _empty_group_row(spec, kind):
     return text or True
 
 
-class _DynamicReportGenerator(ReportGenerator):
-    """Without crosstab_ids, pivots on the crosstab values in the report rows; labels relations with str()."""
+def _choice_labels(field):
+    """Return the label of each value of a choice or yes/no field, empty for any other field."""
+    if field.choices:
+        return dict(make_hashable(field.flatchoices))
+    if isinstance(field, BooleanField):
+        messages = SLICK_REPORTING_SETTINGS["MESSAGES"]
+        return {True: messages["yes"], False: messages["no"]}
+    return {}
 
-    def __init__(self, scopes, **kwargs):
+
+def _show_choice_labels(generator, response):
+    """Replace the choice and yes/no values in ``response`` by their labels, in the reader's language. The stored
+    values stay in its ``data`` under ``<column>__raw``, which is not a column."""
+    fields = {column["name"]: column["ref"] for column in generator.parsed_columns if column["source"] == "database"}
+    data, empty_row = response["data"], response["metadata"]["empty_group_row"]
+    for column in response["columns"]:
+        name, raw_name = column["name"], f"{column['name']}__raw"
+        labels = _choice_labels(fields[name]) if name in fields else {}
+        if not labels:
+            continue
+        if raw_name in data:
+            message = f"choice_labels keeps the stored values of '{name}' under '{raw_name}'; rename that column."
+            raise ValidationError({"columns": ValidationError(message, code="invalid")})
+        column["type"] = "choice"
+        shown, data[raw_name] = data[name], list(data[name])
+        for index, value in enumerate(data[raw_name]):
+            if index == empty_row:
+                # The row of the records without a group value holds a text, not a stored value.
+                data[raw_name][index] = None
+            elif make_hashable(value) in labels:
+                shown[index] = str(labels[make_hashable(value)])
+
+
+class _DynamicReportGenerator(ReportGenerator):
+    """Without crosstab_ids, pivots on the crosstab values in the report rows; labels relations with str(), and
+    choices with their label when ``choice_labels`` is set."""
+
+    def __init__(self, scopes, choice_labels, **kwargs):
         self.scopes = scopes
+        self.choice_labels = choice_labels
         super().__init__(**kwargs)
 
     def _parse(self):
@@ -784,6 +889,8 @@ class _DynamicReportGenerator(ReportGenerator):
             related = self.scopes.get(field.related_model, field.related_model._default_manager.all())
             objects = related.in_bulk(self.crosstab_ids, field_name=field.target_field.name)
             self.crosstab_labels = {str(key): str(obj) for key, obj in objects.items()}
+        elif field is not None and self.choice_labels:
+            self.crosstab_labels = {str(key): str(label) for key, label in _choice_labels(field).items()}
         super()._parse()
 
     def group_label(self, row, data):
@@ -807,24 +914,39 @@ def _resolve_base_querysets(base_querysets):
     return scopes
 
 
+def _build_generator(kind, config, scopes, choice_labels):
+    """Return the generator of a validated spec, with the filter labels of ``config`` as ids and its computation
+    columns as fields."""
+    config["kwargs_filters"] = prepare_filters(config["report_model"], config["kwargs_filters"])[1]
+    for key in ("columns", "time_series_columns", "crosstab_columns"):
+        if key in config:
+            config[key] = [_build_field(column) for column in config[key]]
+    if kind == "list":
+        return ListViewReportGenerator(**config)
+    return _DynamicReportGenerator(scopes, choice_labels, **config)
+
+
 def run_dynamic_report(
     spec,
     request,
     allowed_models=None,
     excluded_models=DEFAULT_EXCLUDED_MODELS,
     base_querysets=None,
-    max_time_series_periods=MAX_TIME_SERIES_PERIODS,
+    max_time_series_periods=None,
 ):
     """
     Validate ``spec`` (see ``DYNAMIC_REPORT_SPEC_SCHEMA``) against the models the user may view, narrowed by
     ``allowed_models`` and ``excluded_models``, and run it; return the full response. ``base_querysets`` maps a
     model to the queryset its rows come from, also when the spec reaches it through a relation.
+    ``max_time_series_periods`` replaces the ``MAX_TIME_SERIES_PERIODS`` setting for this run.
     """
+    if max_time_series_periods is None:
+        max_time_series_periods = SLICK_REPORTING_SETTINGS["MAX_TIME_SERIES_PERIODS"]
     scopes = _resolve_base_querysets(base_querysets)
     kind, config, relations, series_periods = _clean_spec(
         spec, request, allowed_models, excluded_models, max_time_series_periods, scopes
     )
-    report_model = config["report_model"]
+    report_model, choice_labels = config["report_model"], config.pop("choice_labels")
     config["empty_group_row"] = _empty_group_row(spec, kind)
     try:
         main_queryset = scopes.get(report_model, report_model._default_manager.all())
@@ -836,14 +958,7 @@ def run_dynamic_report(
             scoped_pks = report_model._default_manager.filter(scope).values("pk")
             main_queryset = main_queryset.filter(pk__in=scoped_pks)
         config["main_queryset"] = main_queryset
-        q_filters, config["kwargs_filters"] = prepare_filters(report_model, config["kwargs_filters"])
-        for key in ("columns", "time_series_columns", "crosstab_columns"):
-            if key in config:
-                config[key] = [_build_field(column) for column in config[key]]
-        if kind == "list":
-            generator = ListViewReportGenerator(q_filters=q_filters, **config)
-        else:
-            generator = _DynamicReportGenerator(scopes, q_filters=q_filters, **config)
+        generator = _build_generator(kind, config, scopes, choice_labels)
         crosstab_width = len(generator.crosstab_ids) + int(bool(config.get("crosstab_compute_remainder")))
         computed = (
             len(config.get("columns", []))
@@ -853,13 +968,10 @@ def run_dynamic_report(
         if computed > MAX_COMPUTED_COLUMNS:
             message = f"The report would compute {computed} columns, above {MAX_COMPUTED_COLUMNS}."
             raise ValidationError({"spec": ValidationError(message, code="too_large")})
-        data = generator.get_report_data()
-        return generator.get_full_response(
-            data=data,
-            report_slug="dynamic_report",
-            chart_settings=[],
-            default_chart_title=spec.get("title") or report_model._meta.verbose_name_plural,
-        )
+        response = generator.get_full_response(report_slug="dynamic_report")
+        if choice_labels:
+            _show_choice_labels(generator, response)
+        return response
     except (FieldDoesNotExist, FieldError, ImproperlyConfigured, KeyError, ValueError, TypeError) as error:
         raise ValidationError({"spec": ValidationError(str(error), code="invalid_spec")}) from error
     except ValidationError as error:

@@ -103,7 +103,7 @@ Dynamic reports from a JSON spec
 --------------------------------
 
 ``run_dynamic_report(spec, request, allowed_models=None, excluded_models=DEFAULT_EXCLUDED_MODELS,
-base_querysets=None)`` validates ``spec`` and returns the report full response, ready for ``compact_response()``.
+base_querysets=None, max_time_series_periods=None)`` validates ``spec`` and returns the report full response, ready for ``compact_response()``.
 ``DYNAMIC_REPORT_SPEC_SCHEMA`` is the JSON Schema of the spec, and
 ``describe_dynamic_report_models(request, allowed_models=None, excluded_models=DEFAULT_EXCLUDED_MODELS)`` lists
 the usable models and fields in the shape of the LLM assistant catalog.
@@ -148,7 +148,8 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
     The model holding the rows, as ``app_label.ModelName``.
 ``kind``
     ``aggregate`` (default) computes the columns per ``group_by`` value, or one total row without ``group_by``.
-    ``list`` returns the matching ``report_model`` rows; it takes ``columns`` (field paths), dates and filters only.
+    ``list`` returns the matching ``report_model`` rows; it takes ``columns`` (field paths, plain or titled),
+    ``total_columns``, dates and filters only.
 ``title``
     Used as the report title.
 ``group_by``
@@ -158,6 +159,34 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
 ``empty_group_row``
     The text of the last row, which holds the rows without a ``group_by`` value (null or an empty text) when the
     filtered data has any. Default: "Empty values" in the reader's language. See :ref:`empty_group_row_topic`.
+``choice_labels``
+    ``true`` shows the values of choice and yes/no fields by their label in the reader's language: ``done`` reads
+    ``Done``, ``true`` reads ``Yes`` (``نعم`` for an Arabic reader). It covers the columns of a ``list``, the
+    columns and the group values of an ``aggregate`` report, and the headings of a ``crosstab_field`` with choices.
+    Default ``false``: a saved spec, and code that compares the values, read what they read before.
+
+    A choice field uses its ``choices``, a yes/no field without ``choices`` the ``yes`` and ``no`` texts of the
+    ``MESSAGES`` setting. A value outside the ``choices`` and an empty cell stay as they are, and a computation
+    (``Max`` of a choice field) keeps the stored value.
+
+    .. code-block:: python
+
+        spec = {
+            "report_model": "jobs.Task",
+            "kind": "list",
+            "columns": ["name", "status", "urgent"],
+            "choice_labels": True,
+        }
+        run_dynamic_report(spec, request)["data"]
+        # {"name": ["Paint"], "status": ["Done"], "urgent": ["Yes"],
+        #  "status__raw": ["done"], "urgent__raw": [True]}
+
+    The stored values stay in ``data`` under ``<column>__raw``, row by row, for code that reads them. They are not
+    columns: the table, the exports and ``compact_response()`` leave them out. A labeled column has type ``text``
+    in ``compact_response()``.
+
+    Note: write ``filters`` and ``crosstab_ids`` with the stored value (``{"status": "done"}``) and not the label,
+    because the label changes with the reader's language.
 ``columns``
     Field paths and computation columns. Field paths resolve on the ``group_by`` related model when
     ``group_by`` is a relation (``name``, ``email``), else on ``report_model``. A computation column is
@@ -166,6 +195,36 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
     ``Sum`` and ``Count`` columns are summable. ``Min`` and ``Max`` take a numeric, date or text field: on a
     date or text field the column carries that type (``date``, ``datetime`` or ``text`` in
     ``compact_response()``) and a cell without rows is empty.
+
+    A column of a ``list`` report is titled by the last field on its path: ``client__name`` and ``product__name``
+    both read ``Name``. ``{"field": "<path>", "verbose_name": "<title>"}`` gives a column its own title:
+
+    .. code-block:: python
+
+        {
+            "report_model": "sales.SalesTransaction",
+            "kind": "list",
+            "columns": [
+                "date",
+                {"field": "client__name", "verbose_name": "Client"},
+                {"field": "product__name", "verbose_name": "Product"},
+                "value",
+            ],
+        }
+
+    The column keeps its path as its name (``client__name``) in ``data``, in ``compact_response()`` and for
+    ordering. Without a ``verbose_name``, or with an empty one, the title is the field's own.
+``total_columns``
+    The names of the ``list`` columns to total, for example ``["value"]``: numeric fields among ``columns``. The
+    total adds every row the filters and dates select, and an empty cell counts as 0. A list without it has no
+    totals. An ``aggregate`` report totals its ``Sum`` and ``Count`` columns by itself and refuses the key.
+
+    Worked example: five sales of 10, 20, 30, 40 and 50 with ``"total_columns": ["value"]`` and
+    ``compact_response(full_response, max_rows=2)`` give the rows 10 and 20, ``"totals": {"value": "150"}``,
+    ``"row_count": 5`` and ``"truncated": True``. The page's table shows 150 in its footer on every page.
+
+    Note: name columns whose sum means something, ``value`` and not ``price`` or a rate, because every named
+    column gets a total. On a path over a to-many relation, a value repeated on several rows is added once per row.
 
     A computation column without ``verbose_name`` is titled from its method and the field's own verbose name,
     in the reader's language: ``Total value``, ``Average price``, ``Lowest price``, ``Highest price``, and
@@ -182,8 +241,9 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
     covers the whole day. Missing dates take the report defaults.
 ``time_series_pattern``, ``time_series_columns``
     ``daily``, ``weekly``, ``bi-weekly``, ``monthly``, ``quarterly``, ``semiannually`` or ``annually``,
-    with the computation columns to repeat per period. Needs ``date_field``. At most 120 periods
-    (``max_time_series_periods``). ``time_series_columns`` or a ``__time_series__`` column without
+    with the computation columns to repeat per period. Needs ``date_field``. At most 366 periods, a daily split of
+    a whole year, else code ``too_many_periods``. The ``MAX_TIME_SERIES_PERIODS`` setting changes the limit for a
+    project (:ref:`settings`), the ``max_time_series_periods`` argument for one run. ``time_series_columns`` or a ``__time_series__`` column without
     ``time_series_pattern`` raises code ``required``.
 ``crosstab_field``, ``crosstab_ids``, ``crosstab_columns``, ``crosstab_compute_remainder``
     The field path to pivot on, up to 50 of its values, the computation columns per value, and whether to

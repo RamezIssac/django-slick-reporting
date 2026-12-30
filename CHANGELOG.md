@@ -29,6 +29,26 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **Choice and yes/no values by their label in a dynamic spec.** ``"choice_labels": true`` shows "Done" for
+  ``done`` and "Yes" for ``True``, in the reader's language, in the columns of a list, the group values and the
+  crosstab headings. The stored values stay in the full response's ``data`` under ``<column>__raw``. The default is
+  ``false``: saved specs, and code that compares the values, read what they read before. ``MESSAGES`` has two new
+  words, ``yes`` and ``no``.
+
+- **A total row under a list in a dynamic spec.** ``"total_columns": ["value"]`` names the numeric columns of a
+  ``list`` report to total, as ``total_columns`` does on a report class. The totals cover every row the filters
+  select, also when ``compact_response(max_rows=...)`` or the table's pages show fewer. A list without the key has
+  no totals, as before.
+
+- **A title for each column of a list in a dynamic spec.** ``columns`` of a ``list`` report takes
+  ``{"field": "client__name", "verbose_name": "Client"}`` next to a plain path. Two related names in one list both
+  read "Name" before. The column's name stays its path, and a plain path keeps the field's own title.
+
+- **A dynamic report splits a whole year by day.** The ``MAX_TIME_SERIES_PERIODS`` setting holds the most periods a
+  time series of ``run_dynamic_report`` may have, 366 by default (was a fixed 120). A project sets its own in
+  ``SLICK_REPORTING_SETTINGS``; the ``max_time_series_periods`` argument still wins for one run. The limit of 500
+  computed columns per report is unchanged.
+
 - **``empty_group_row``: a row for the records without a group value.** ``empty_group_row = True`` on a ``ReportView``
   or a ``ReportGenerator`` adds one last row, "Empty values", for the records whose ``group_by`` field is null or an
   empty text, added together; zero keeps its own row. A text names the row for one report

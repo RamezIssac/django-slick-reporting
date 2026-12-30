@@ -2,12 +2,13 @@ import json
 
 import datetime
 import pickle
+from decimal import Decimal
 from unittest import mock
 
 from django.contrib.auth.models import Permission, User
 from django.db.models import CASCADE, Count, Max, Min, OneToOneField, Sum
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
-from django.test import RequestFactory, TestCase, modify_settings
+from django.test import RequestFactory, TestCase, modify_settings, override_settings
 from django.utils import translation
 from django.utils.functional import lazy
 from django.utils.translation import get_language
@@ -24,7 +25,7 @@ from slick_reporting.generator import ReportGenerator
 from slick_reporting.helpers import compact_response
 from slick_reporting.registry import field_registry
 
-from .models import Client, Contact, Product, SalesWithFlag, SimpleSales, UserJoined
+from .models import Client, Contact, Product, SalesWithFlag, SimpleSales, Task, UserJoined
 from .tests import BaseTestData, year
 
 ALLOWED = ["tests.SimpleSales", "tests.Client", "tests.Product"]
@@ -239,6 +240,133 @@ class DynamicReportTest(BaseTestData, TestCase):
         compact = compact_response(self.run_spec(spec))
         self.assertEqual(sorted(row[1] for row in compact["rows"]), ["Client 2", "Client 3"])
 
+    def test_list_columns_take_a_title(self):
+        """A titled column shows its title under its path's name; a plain path and an empty title keep the field's."""
+        spec = {"report_model": "tests.SimpleSales", "kind": "list", "filters": {"value__gte": 300}}
+        paths = ["slug", "client__name", "product__name", "value"]
+        titled = [
+            "slug",
+            {"field": "client__name", "verbose_name": "Buyer"},
+            {"field": "product__name", "verbose_name": ""},
+            {"field": "value"},
+        ]
+        plain = compact_response(self.run_spec({**spec, "columns": paths}))
+        self.assertEqual([column["label"] for column in plain["columns"]], ["slug", "Name", "Name", "value"])
+        compact = compact_response(self.run_spec({**spec, "columns": titled}))
+        self.assertEqual([column["name"] for column in compact["columns"]], paths)
+        self.assertEqual([column["label"] for column in compact["columns"]], ["slug", "Buyer", "Name", "value"])
+        self.assertEqual(compact["rows"], plain["rows"])
+        self.assertEqual(len(compact["rows"]), 3)
+
+    def test_list_column_errors_name_the_column(self):
+        """A malformed titled column is refused with what to pass; its path passes the checks of a plain one."""
+
+        def messages(*columns, **kwargs):
+            spec = {"report_model": "tests.SimpleSales", "kind": "list", "columns": list(columns)}
+            with self.assertRaises(ValidationError) as caught:
+                self.run_spec(spec, **kwargs)
+            return caught.exception.message_dict["columns"]
+
+        shape = "A 'list' report takes field paths, or {'field': <path>, 'verbose_name': <title>}"
+        for column in (VALUE_SUM, {"verbose_name": "Buyer"}, 5):
+            self.assertEqual(messages(column), [f"{shape}, got {column!r}."])
+        self.assertEqual(
+            messages({"field": "value", "verbose_name": 5}), ["The verbose_name of 'value' must be a text, got 5."]
+        )
+        self.assertEqual(messages({"field": ["value"]}), ["Expected a field path, got ['value']."])
+        self.assertIn("Unknown field 'nope'", messages({"field": "client__nope"})[0])
+        self.assertEqual(
+            messages("value", {"field": "value", "verbose_name": "Amount"}),
+            ["Column name 'value' is used more than once."],
+        )
+        titled = {"field": "client__name", "verbose_name": "Buyer"}
+        self.assertEqual(
+            messages(titled, allowed_models=["tests.SimpleSales"]),
+            ["Model tests.Client is not available for reports."],
+        )
+        grouped = {"report_model": "tests.SimpleSales", "group_by": "client", "columns": [titled]}
+        self.assert_spec_error(grouped, "columns", "invalid")
+
+    def test_a_list_names_the_keys_it_does_not_take(self):
+        """Each key of an aggregate report, and a list without columns, is refused on its own key."""
+        spec = {"report_model": "tests.SimpleSales", "kind": "list", "columns": ["value"]}
+        message = "A 'list' report takes columns, total_columns, dates and filters only."
+        for key, value in (("group_by", "client"), ("time_series_pattern", "daily"), ("crosstab_field", "client")):
+            with self.assertRaises(ValidationError) as caught:
+                self.run_spec({**spec, key: value})
+            self.assertEqual(caught.exception.message_dict, {key: [message]})
+        with self.assertRaises(ValidationError) as caught:
+            self.run_spec({**spec, "columns": []})
+        self.assertEqual(caught.exception.message_dict, {"columns": ["At least one column is required."]})
+        self.assertEqual(caught.exception.error_dict["columns"][0].code, "required")
+
+    def test_a_list_reads_its_rows_once(self):
+        """The rows, with their total, come from one query."""
+        spec = {"report_model": "tests.SimpleSales", "kind": "list", "columns": ["value"], "total_columns": ["value"]}
+        with self.assertNumQueries(1):
+            self.run_spec(spec)
+
+    def test_list_totals_cover_every_filtered_row(self):
+        """The totals add all the rows the filters select, however many are shown; without the key there are none."""
+        spec = {
+            "report_model": "tests.SimpleSales",
+            "kind": "list",
+            "columns": ["slug", {"field": "value", "verbose_name": "Amount"}, "quantity"],
+            "filters": {"client__name__in": ["Client 1", "Client 3"]},
+        }
+        self.assertEqual(compact_response(self.run_spec(spec))["totals"], {})
+        full = self.run_spec({**spec, "total_columns": ["value"]})
+        self.assertEqual([column["is_summable"] for column in full["columns"]], ["", True, ""])
+        for max_rows, shown in ((None, 6), (2, 2), (0, 0)):
+            compact = compact_response(full, max_rows=max_rows)
+            self.assertEqual(len(compact["rows"]), shown)
+            self.assertEqual(compact["row_count"], 6)
+            self.assertEqual(compact["totals"], {"value": "1200.00"})
+        nothing = {**spec, "total_columns": ["value"], "filters": {"value__gt": 10**6}}
+        self.assertEqual(compact_response(self.run_spec(nothing))["totals"], {"value": "0"})
+
+    def test_list_totals_add_an_empty_cell_as_zero_and_a_value_over_a_relation(self):
+        """A client without sales has an empty value; the total is the sum of the rows shown."""
+        spec = {
+            "report_model": "tests.Client",
+            "kind": "list",
+            "columns": ["name", "simplesales__value"],
+            "total_columns": ["simplesales__value"],
+        }
+        compact = compact_response(self.run_spec(spec))
+        self.assertIn(["Client Idle", None], compact["rows"])
+        self.assertEqual(compact["totals"], {"simplesales__value": "1800.00"})
+
+    def test_list_total_errors_name_the_column(self):
+        """A total needs a numeric column of the list; an aggregate report has its own totals."""
+        spec = {"report_model": "tests.SimpleSales", "kind": "list", "columns": ["slug", "client", "value"]}
+
+        def messages(total_columns, allowed_models=ALLOWED, **extra):
+            with self.assertRaises(ValidationError) as caught:
+                self.run_spec({**spec, "total_columns": total_columns, **extra}, allowed_models=allowed_models)
+            return caught.exception.message_dict["total_columns"]
+
+        self.assertEqual(messages("value"), ["Expected a list of column names."])
+        self.assertEqual(messages(["price", 5]), ["'price' is not one of the columns.", "5 is not one of the columns."])
+        self.assertEqual(
+            messages(["slug", "client"]),
+            [f"Sum needs a numeric field; '{path}' is not numeric." for path in ("slug", "client")],
+        )
+        self.assertEqual(messages([None], columns=[5]), ["None is not one of the columns."])
+        tasks = {"report_model": "tests.Task", "columns": ["priority"], "allowed_models": ["tests.Task"]}
+        self.assertEqual(messages(["priority"], **tasks), ["'priority' holds choices, which do not add up."])
+        self.assertEqual(
+            messages(["value_sum"], kind="aggregate", columns=[VALUE_SUM]),
+            ["An 'aggregate' report totals its Sum and Count columns; total_columns is for a 'list' report."],
+        )
+
+    def test_schema_lists_the_computation_before_the_titled_column(self):
+        """Readers of the schema take the methods from the first object ``columns`` accepts."""
+        _path, computation, titled = DYNAMIC_REPORT_SPEC_SCHEMA["properties"]["columns"]["items"]["oneOf"]
+        self.assertIn("method", computation["required"])
+        self.assertEqual(titled["required"], ["field"])
+        self.assertEqual(sorted(titled["properties"]), ["field", "verbose_name"])
+
     def test_disallowed_models_and_traversals(self):
         spec = {"report_model": "tests.SimpleSales", "columns": [VALUE_SUM]}
         self.assert_spec_error(spec, "report_model", "model_not_allowed", allowed_models=["tests.Client"])
@@ -301,6 +429,50 @@ class DynamicReportTest(BaseTestData, TestCase):
         self.assert_spec_error(spec, "time_series_pattern", "too_many_periods")
         spec["time_series_pattern"] = "annually"
         self.assertEqual(len(compact_response(self.run_spec(spec))["columns"]), 5)
+
+    def daily_spec(self, first_year, *columns):
+        """A daily split of the sales of a leap year, or of the years from ``first_year`` to it."""
+        return {
+            "report_model": "tests.SimpleSales",
+            "date_field": "doc_date",
+            "start_date": f"{first_year}-01-01",
+            "end_date": "2024-12-31",
+            "time_series_pattern": "daily",
+            "time_series_columns": list(columns) or [VALUE_SUM],
+        }
+
+    def test_a_daily_split_holds_a_whole_leap_year(self):
+        """One number over 366 days runs and adds up; a day more, or a second number, is refused."""
+        SimpleSales.objects.create(
+            doc_date=datetime.datetime(2024, 12, 31, 18),
+            client=self.client1,
+            product=self.product1,
+            quantity=1,
+            price=7,
+        )
+        compact = compact_response(self.run_spec(self.daily_spec(2024)))
+        self.assertEqual(len(compact["columns"]), 366)
+        self.assertEqual(compact["totals"]["value_sum_2024_12_31"], "7")
+        in_2024 = SimpleSales.objects.filter(doc_date__year=2024).aggregate(total=Sum("value"))["total"]
+        self.assertEqual(sum(map(Decimal, compact["totals"].values())), in_2024)
+        day_more = {**self.daily_spec(2024), "start_date": "2023-12-31"}
+        self.assert_spec_error(day_more, "time_series_pattern", "too_many_periods")
+        count = {"method": "Count", "field": "id"}
+        self.assert_spec_error(self.daily_spec(2024, VALUE_SUM, count), "spec", "too_large")
+
+    def test_a_project_sets_its_own_period_limit(self):
+        """The setting is read at each run, in both directions; the argument wins over it."""
+        with override_settings(SLICK_REPORTING_SETTINGS={"MAX_TIME_SERIES_PERIODS": 400}):
+            longer = {**self.daily_spec(2023), "start_date": "2023-12-01"}
+            self.assertEqual(len(compact_response(self.run_spec(longer))["columns"]), 397)
+        with override_settings(SLICK_REPORTING_SETTINGS={"MAX_TIME_SERIES_PERIODS": 30}):
+            with self.assertRaises(ValidationError) as caught:
+                self.run_spec(self.daily_spec(2024))
+            self.assertEqual(
+                caught.exception.message_dict["time_series_pattern"],
+                ["More than 30 periods; use a longer pattern or a shorter date range."],
+            )
+            self.assertEqual(len(self.run_spec(self.daily_spec(2024), max_time_series_periods=366)["columns"]), 366)
 
     def test_view_permission_is_required_on_every_model(self):
         self.request.user = self.limited_user
@@ -894,7 +1066,12 @@ class DynamicReportNamedErrorsTest(BaseTestData, TestCase):
     def test_crosstab_ids_are_checked_against_the_crosstab_field(self):
         """A crosstab id of the wrong type is an error on crosstab_ids."""
         base = {"report_model": "tests.SimpleSales", "group_by": "product", "crosstab_columns": [VALUE_SUM]}
-        for crosstab_field, bad in (("client", "Client 1"), ("client", [1]), ("client", 10**30), ("doc_date", "soon")):
+        for crosstab_field, bad in (
+            ("client", "Client 1"),
+            ("client", [1]),
+            ("client", 10**30),
+            ("doc_date", "soon"),
+        ):
             spec = {**base, "crosstab_field": crosstab_field, "crosstab_ids": [bad]}
             message = f"{bad!r} is not a valid value for '{crosstab_field}'."
             self.assertEqual(self.errors(spec), {"crosstab_ids": [("invalid", message)]})
@@ -1099,3 +1276,122 @@ class DynamicReportTitlesTest(BaseTestData, TestCase):
     def test_a_computation_built_in_python_keeps_its_title(self):
         """ComputationField.create keeps its 'Sum value' title."""
         self.assertEqual(ComputationField.create(Sum, "value", name="titles_sum_value").verbose_name, "Sum value")
+
+
+class ChoiceLabelsTest(BaseTestData, TestCase):
+    """``choice_labels`` shows choice and yes/no values by their label and keeps the stored values for code."""
+
+    COLUMNS = ("name", "status", "priority", "urgent", "approved", "billable")
+
+    @classmethod
+    def setUpTestData(cls):
+        """Three tasks: values in a named group of choices, a value outside the choices, empty ones."""
+        super().setUpTestData()
+        Task.objects.create(
+            name="Paint", client=cls.client1, status="done", priority=2, urgent=True, approved=False, hours=5
+        )
+        Task.objects.create(name="Sand", client=cls.client2, status="todo", billable=False, approved=True, hours=2)
+        Task.objects.create(name="Wax", status="", priority=0, hours=1)
+
+    def run_spec(self, language="en", **spec):
+        """Run a spec on the tasks as a reader of ``language``; return the full response."""
+        request = RequestFactory().get("/")
+        request.user = self.user
+        allowed = ["tests.Task", "tests.Client"]
+        with translation.override(language):
+            return run_dynamic_report({"report_model": "tests.Task", **spec}, request, allowed_models=allowed)
+
+    def test_list_values_read_by_their_label(self):
+        """Each kind of choice and yes/no value; a value outside the choices and an empty one stay."""
+        full = self.run_spec(kind="list", columns=[*self.COLUMNS, "client__sex"], choice_labels=True)
+        compact = compact_response(full)
+        self.assertEqual([column["name"] for column in compact["columns"]], [*self.COLUMNS, "client__sex"])
+        self.assertEqual({column["type"] for column in compact["columns"]}, {"text"})
+        self.assertEqual(
+            compact["rows"],
+            [
+                ["Paint", "Done", "High", "Yes", "No", "Billed", "Male"],
+                ["Sand", "To do", "Low", "No", "Yes", "Free", "Female"],
+                ["Wax", None, "0", "No", None, "Billed", None],
+            ],
+        )
+        self.assertEqual({column["type"] for column in full["columns"][1:]}, {"choice"})
+        self.assertTrue(all(isinstance(value, str) for value in full["data"]["urgent"]))
+
+    def test_stored_values_stay_for_code(self):
+        """``<column>__raw`` holds the stored value of each row, also for a report without rows."""
+        full = self.run_spec(kind="list", columns=["name", "status", "urgent"], choice_labels=True)
+        self.assertEqual(sorted(full["data"]), ["name", "status", "status__raw", "urgent", "urgent__raw"])
+        self.assertEqual(full["data"]["status__raw"], ["done", "todo", ""])
+        self.assertEqual(full["data"]["urgent__raw"], [True, False, False])
+        spec = {"kind": "list", "columns": ["status"], "filters": {"status": "dropped"}, "choice_labels": True}
+        self.assertEqual(self.run_spec(**spec)["data"], {"status": [], "status__raw": []})
+
+    def test_values_are_stored_ones_by_default(self):
+        """Without the key, or with false, a response has the stored values and no other key."""
+        plain = self.run_spec(kind="list", columns=list(self.COLUMNS))
+        self.assertEqual(sorted(plain["data"]), sorted(self.COLUMNS))
+        self.assertEqual(plain["data"]["status"], ["done", "todo", ""])
+        self.assertEqual(plain["data"]["urgent"], [True, False, False])
+        self.assertEqual(plain, self.run_spec(kind="list", columns=list(self.COLUMNS), choice_labels=False))
+
+    def test_labels_are_in_the_reader_language(self):
+        """The yes/no words are translated, and a project may set its own."""
+        spec = {"kind": "list", "columns": ["urgent"], "choice_labels": True}
+        self.assertEqual(self.run_spec("ar", **spec)["data"]["urgent"], ["نعم", "لا", "لا"])
+        self.assertEqual(self.run_spec("de", **spec)["data"]["urgent"], ["Ja", "Nein", "Nein"])
+        with override_settings(SLICK_REPORTING_SETTINGS={"MESSAGES": {"yes": "On"}}):
+            self.assertEqual(self.run_spec(**spec)["data"]["urgent"], ["On", "No", "No"])
+
+    def test_group_values_read_by_their_label(self):
+        """Grouped by a choice, by a yes/no field, by a choice over a relation and by a record with a choice column."""
+        hours = {"method": "Sum", "field": "hours", "name": "hours"}
+
+        def rows(**spec):
+            compact = compact_response(self.run_spec(columns=spec.pop("columns", [hours]), choice_labels=True, **spec))
+            return sorted(compact["rows"], key=str), compact["totals"]
+
+        self.assertEqual(
+            rows(group_by="status"), ([["Done", "5"], ["Empty values", "1"], ["To do", "2"]], {"hours": "8"})
+        )
+        self.assertEqual(rows(group_by="urgent")[0], [["No", "3"], ["Yes", "5"]])
+        self.assertEqual(rows(group_by="client__sex")[0], [["Empty values", "1"], ["Female", "2"], ["Male", "5"]])
+        self.assertEqual(
+            rows(group_by="client", columns=["sex", hours])[0],
+            [["Client 1", "Male", "5"], ["Client 2", "Female", "2"], ["Empty values", None, "1"]],
+        )
+
+    def test_the_row_without_a_group_value_keeps_its_text(self):
+        """Its text is no stored value, also when it reads like one."""
+        hours = {"method": "Sum", "field": "hours", "name": "hours"}
+        full = self.run_spec(group_by="status", columns=[hours], choice_labels=True, empty_group_row="done")
+        self.assertEqual(full["data"]["status"][-1], "done")
+        self.assertIsNone(full["data"]["status__raw"][-1])
+        self.assertEqual(sorted(full["data"]["status__raw"][:-1]), ["done", "todo"])
+
+    def test_crosstab_headings_read_by_their_label(self):
+        """A choice or yes/no crosstab_field heads its columns by label; without the key by the stored value."""
+        hours = {"method": "Sum", "field": "hours", "name": "hours", "verbose_name": "Hours"}
+
+        def labels(field, language="en", **spec):
+            full = self.run_spec(language, columns=[], crosstab_field=field, crosstab_columns=[hours], **spec)
+            return [str(column["verbose_name"]) for column in full["columns"]]
+
+        self.assertEqual(labels("priority", choice_labels=True), ["Hours priority 0", "Hours Low", "Hours High"])
+        self.assertEqual(labels("urgent", "ar", choice_labels=True), ["Hours لا", "Hours نعم"])
+        self.assertEqual(labels("urgent"), ["Hours urgent False", "Hours urgent True"])
+
+    def test_errors_are_on_their_key(self):
+        """A value that is not true or false, and a column named as the stored values are."""
+        with self.assertRaises(ValidationError) as caught:
+            self.run_spec(kind="list", columns=["name"], choice_labels="yes")
+        self.assertEqual(caught.exception.message_dict, {"choice_labels": ["Expected true or false."]})
+        taken = {"method": "Sum", "field": "hours", "name": "status__raw"}
+        self.assertEqual(self.run_spec(group_by="status", columns=[taken])["data"]["status__raw"][-1], 1)
+        with self.assertRaises(ValidationError) as caught:
+            self.run_spec(group_by="status", columns=[taken], choice_labels=True)
+        self.assertEqual(
+            caught.exception.message_dict,
+            {"columns": ["choice_labels keeps the stored values of 'status' under 'status__raw'; rename that column."]},
+        )
+        self.assertEqual(caught.exception.error_dict["columns"][0].code, "invalid")
