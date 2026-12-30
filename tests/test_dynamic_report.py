@@ -240,6 +240,60 @@ class DynamicReportTest(BaseTestData, TestCase):
         compact = compact_response(self.run_spec(spec))
         self.assertEqual(sorted(row[1] for row in compact["rows"]), ["Client 2", "Client 3"])
 
+    def test_list_columns_take_a_title(self):
+        """A titled column shows its title under its path's name; a plain path and an empty title keep the field's."""
+        spec = {"report_model": "tests.SimpleSales", "kind": "list", "filters": {"value__gte": 300}}
+        paths = ["slug", "client__name", "product__name", "value"]
+        titled = [
+            "slug",
+            {"field": "client__name", "verbose_name": "Buyer"},
+            {"field": "product__name", "verbose_name": ""},
+            {"field": "value"},
+        ]
+        plain = compact_response(self.run_spec({**spec, "columns": paths}))
+        self.assertEqual([column["label"] for column in plain["columns"]], ["slug", "Name", "Name", "value"])
+        compact = compact_response(self.run_spec({**spec, "columns": titled}))
+        self.assertEqual([column["name"] for column in compact["columns"]], paths)
+        self.assertEqual([column["label"] for column in compact["columns"]], ["slug", "Buyer", "Name", "value"])
+        self.assertEqual(compact["rows"], plain["rows"])
+        self.assertEqual(len(compact["rows"]), 3)
+
+    def test_list_column_errors_name_the_column(self):
+        """A malformed titled column is refused with what to pass; its path passes the checks of a plain one."""
+
+        def messages(*columns, **kwargs):
+            spec = {"report_model": "tests.SimpleSales", "kind": "list", "columns": list(columns)}
+            with self.assertRaises(ValidationError) as caught:
+                self.run_spec(spec, **kwargs)
+            return caught.exception.message_dict["columns"]
+
+        shape = "A 'list' report takes field paths, or {'field': <path>, 'verbose_name': <title>}"
+        for column in (VALUE_SUM, {"verbose_name": "Buyer"}, 5):
+            self.assertEqual(messages(column), [f"{shape}, got {column!r}."])
+        self.assertEqual(
+            messages({"field": "value", "verbose_name": 5}), ["The verbose_name of 'value' must be a text, got 5."]
+        )
+        self.assertEqual(messages({"field": ["value"]}), ["Expected a field path, got ['value']."])
+        self.assertIn("Unknown field 'nope'", messages({"field": "client__nope"})[0])
+        self.assertEqual(
+            messages("value", {"field": "value", "verbose_name": "Amount"}),
+            ["Column name 'value' is used more than once."],
+        )
+        titled = {"field": "client__name", "verbose_name": "Buyer"}
+        self.assertEqual(
+            messages(titled, allowed_models=["tests.SimpleSales"]),
+            ["Model tests.Client is not available for reports."],
+        )
+        grouped = {"report_model": "tests.SimpleSales", "group_by": "client", "columns": [titled]}
+        self.assert_spec_error(grouped, "columns", "invalid")
+
+    def test_schema_lists_the_computation_before_the_titled_column(self):
+        """Readers of the schema take the methods from the first object ``columns`` accepts."""
+        _path, computation, titled = DYNAMIC_REPORT_SPEC_SCHEMA["properties"]["columns"]["items"]["oneOf"]
+        self.assertIn("method", computation["required"])
+        self.assertEqual(titled["required"], ["field"])
+        self.assertEqual(sorted(titled["properties"]), ["field", "verbose_name"])
+
     def test_disallowed_models_and_traversals(self):
         spec = {"report_model": "tests.SimpleSales", "columns": [VALUE_SUM]}
         self.assert_spec_error(spec, "report_model", "model_not_allowed", allowed_models=["tests.Client"])

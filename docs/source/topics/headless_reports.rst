@@ -148,7 +148,8 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
     The model holding the rows, as ``app_label.ModelName``.
 ``kind``
     ``aggregate`` (default) computes the columns per ``group_by`` value, or one total row without ``group_by``.
-    ``list`` returns the matching ``report_model`` rows; it takes ``columns`` (field paths), dates and filters only.
+    ``list`` returns the matching ``report_model`` rows; it takes ``columns`` (field paths, plain or titled), dates
+    and filters only.
 ``title``
     Used as the report title.
 ``group_by``
@@ -166,6 +167,25 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
     ``Sum`` and ``Count`` columns are summable. ``Min`` and ``Max`` take a numeric, date or text field: on a
     date or text field the column carries that type (``date``, ``datetime`` or ``text`` in
     ``compact_response()``) and a cell without rows is empty.
+
+    A column of a ``list`` report is titled by the last field on its path: ``client__name`` and ``product__name``
+    both read ``Name``. ``{"field": "<path>", "verbose_name": "<title>"}`` gives a column its own title:
+
+    .. code-block:: python
+
+        {
+            "report_model": "sales.SalesTransaction",
+            "kind": "list",
+            "columns": [
+                "date",
+                {"field": "client__name", "verbose_name": "Client"},
+                {"field": "product__name", "verbose_name": "Product"},
+                "value",
+            ],
+        }
+
+    The column keeps its path as its name (``client__name``) in ``data``, in ``compact_response()`` and for
+    ordering. Without a ``verbose_name``, or with an empty one, the title is the field's own.
 
     A computation column without ``verbose_name`` is titled from its method and the field's own verbose name,
     in the reader's language: ``Total value``, ``Average price``, ``Lowest price``, ``Highest price``, and

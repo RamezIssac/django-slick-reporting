@@ -107,6 +107,16 @@ _computation_column_schema = {
         {"type": "string", "description": "A computation name from columns, or a registered one, e.g. '__total__'."},
     ]
 }
+_list_column_schema = {
+    "type": "object",
+    "description": "A titled column of a 'list' report.",
+    "properties": {
+        "field": {"type": "string", "description": "Field path on report_model, e.g. 'client__name'."},
+        "verbose_name": {"type": "string", "description": "The column's title; default: the field's own name."},
+    },
+    "required": ["field"],
+    "additionalProperties": False,
+}
 _scalar_schema = {"type": ["string", "number", "integer", "boolean", "null"]}
 
 DYNAMIC_REPORT_SPEC_SCHEMA = {
@@ -135,8 +145,9 @@ DYNAMIC_REPORT_SPEC_SCHEMA = {
         "columns": {
             "type": "array",
             "description": "Field paths (on the group_by related model when group_by is a foreign key, else on "
-            "report_model) and computation columns. A 'list' report takes field paths only.",
-            "items": {"oneOf": [{"type": "string"}, _computation_schema]},
+            "report_model) and computation columns. A 'list' report takes field paths, plain or titled.",
+            # Readers take the methods from the first object here: _computation_schema stays before the others.
+            "items": {"oneOf": [{"type": "string"}, _computation_schema, _list_column_schema]},
         },
         "date_field": {"type": "string", "description": "Date or datetime field path used by the date range."},
         "start_date": {"type": "string", "format": "date-time"},
@@ -298,9 +309,12 @@ class _ValueField(ComputationField):
 
 
 def _build_field(column):
-    """Build the computation field of a cleaned column; one carrying a ``type`` is a ``_ValueField``."""
+    """Build the computation field of a cleaned column; one carrying a ``type`` is a ``_ValueField``.
+    A field path or a list column stays as it is."""
+    if not isinstance(column, dict):
+        return column
     klass = _build_computation_field(column)
-    if isinstance(column, dict) and column["type"]:
+    if column["type"]:
         klass = type(klass.__name__, (_ValueField, klass), {"type": column["type"]})
     return klass
 
@@ -493,6 +507,34 @@ class _SpecValidator:
         self.check_unique_names(cleaned, key)
         return cleaned
 
+    def list_column(self, report_model, column):
+        """Validate a list report's column, a field path or ``{"field", "verbose_name"}``; return it as the
+        generator takes it: the path, or the path and its options when it has a title of its own."""
+        if isinstance(column, str):
+            path, title = column, None
+        elif isinstance(column, dict) and "field" in column and set(column) <= set(_list_column_schema["properties"]):
+            path, title = column["field"], column.get("verbose_name")
+        else:
+            message = "A 'list' report takes field paths, or {'field': <path>, 'verbose_name': <title>}"
+            self.add_error("columns", f"{message}, got {column!r}.")
+            return None
+        if title is not None and not isinstance(title, str):
+            self.add_error("columns", f"The verbose_name of '{path}' must be a text, got {title!r}.")
+        if self.resolve_path(report_model, path, "columns") is None:
+            return None
+        return (path, {"verbose_name": title}) if title else path
+
+    def list_columns(self, report_model, columns):
+        """Validate the keys and the columns of a list report; return the columns."""
+        for key in ("group_by", "time_series_pattern", "crosstab_field", *TIME_SERIES_KEYS, *CROSSTAB_KEYS):
+            if self.spec.get(key):
+                self.add_error(key, "A 'list' report takes columns, dates and filters only.")
+        if not columns:
+            self.add_error("columns", "At least one column is required.", code="required")
+        cleaned = [self.list_column(report_model, column) for column in columns]
+        self.check_unique_names([column[0] if isinstance(column, tuple) else column for column in cleaned], "columns")
+        return cleaned
+
     def check_unique_names(self, columns, key):
         seen = set()
         for column in columns:
@@ -664,18 +706,7 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
         columns = []
 
     if kind == "list":
-        for key in ("group_by", "time_series_pattern", "crosstab_field", *TIME_SERIES_KEYS, *CROSSTAB_KEYS):
-            if spec.get(key):
-                validator.add_error(key, "A 'list' report takes columns, dates and filters only.")
-        if not columns:
-            validator.add_error("columns", "At least one column is required.", code="required")
-        for column in columns:
-            if not isinstance(column, str):
-                validator.add_error("columns", f"A 'list' report takes field paths only, got {column!r}.")
-            else:
-                validator.resolve_path(report_model, column, "columns")
-        validator.check_unique_names([column for column in columns if isinstance(column, str)], "columns")
-        config["columns"] = columns
+        config["columns"] = validator.list_columns(report_model, columns)
     else:
         group_by = spec.get("group_by") or None
         group_by_field = validator.resolve_path(report_model, group_by, "group_by") if group_by else None
