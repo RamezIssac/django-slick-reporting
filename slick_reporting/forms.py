@@ -256,7 +256,8 @@ def _drop_traversed_relation_filter(fkeys_map, model, crosstab_model, group_by):
         return
     root_name = crosstab_model.split("__")[0]
     root_field = model._meta.get_field(root_name)
-    if hasattr(root_field, "attname") and root_name != (group_by or "").split("__")[0]:
+    group_fields = [group_by] if isinstance(group_by, str) else group_by or []
+    if hasattr(root_field, "attname") and root_name not in {name.split("__")[0] for name in group_fields}:
         fkeys_map.pop(root_field.attname, None)
 
 

@@ -596,10 +596,16 @@ class TestCrosstabGroupedByTraversedRelation(TestCase):
         cls.request.user = User.objects.create_superuser("owner", "owner@example.com", "x")
 
     def test_factory_keeps_root_fk_when_grouped_by_it(self):
-        for group_by in ("client", "client__contact"):
+        for group_by in ("client", "client__contact", ["product", "client"]):
             form = report_form_factory(SimpleSales, crosstab_model="client__sex", group_by=group_by)()
             self.assertIn("client_id", form.fields)
             self.assertIn("sex", form.fields)
+
+    def test_factory_drops_root_fk_when_a_list_group_by_leaves_it_out(self):
+        """A list group_by without the traversed relation drops its filter like a single field does."""
+        form = report_form_factory(SimpleSales, crosstab_model="client__sex", group_by=["product"])()
+        self.assertNotIn("client_id", form.fields)
+        self.assertIn("product_id", form.fields)
 
     def test_model_filter_takes_required_and_initial_by_name(self):
         form = report_form_factory(
