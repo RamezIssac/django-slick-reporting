@@ -11,7 +11,7 @@ from slick_reporting.forms import report_form_factory
 from slick_reporting.generator import ReportGenerator
 from slick_reporting.views import ReportView
 
-from .models import LazyClientSale, SimpleSales, VipClient, VipSale
+from .models import Agent, Contact, LazyClientSale, LazyContactClient, LazyContactSale, SimpleSales, VipClient, VipSale
 from .tests import BaseTestData, year
 
 
@@ -60,6 +60,18 @@ class PrecomputedLazyClientCrosstab(LazyClientCrosstab):
     crosstab_columns = ["value"]
     crosstab_compute_remainder = False
     crosstab_precomputed = True
+
+
+class LazyContactCrosstab(ReportView):
+    """A crosstab ending on a relation whose key names its model as text, grouped by the relation it traverses."""
+
+    report_model = LazyContactSale
+    date_field = "doc_date"
+    group_by = "client"
+    columns = ["name", "__crosstab__"]
+    crosstab_field = "client__contact"
+    crosstab_columns = [TotalReportField]
+    crosstab_compute_remainder = True
 
 
 class CrosstabViewTestBase(BaseTestData, TestCase):
@@ -175,3 +187,29 @@ class LazyForeignKeyCrosstabTest(CrosstabViewTestBase):
         form = report_form_factory(VipSale, crosstab_model="client")(data={"client_id": [vip.pk]})
         self.assertTrue(form.is_valid(), form.errors)
         self.assertEqual(form.get_crosstab_ids(), [vip.pk])
+
+
+class LazyTraversingRelationCrosstabTest(CrosstabViewTestBase):
+    def setUp(self):
+        """Alice (contact 1) bought for 10, Bob (contact 2) for 5."""
+        agent = Agent.objects.create(name="Agent")
+        self.contacts = [Contact.objects.create(address=f"{n} Main St", agent=agent) for n in (1, 2)]
+        for name, contact, value in (("Alice", self.contacts[0], 10), ("Bob", self.contacts[1], 5)):
+            client = LazyContactClient.objects.create(name=name, contact=contact)
+            LazyContactSale.objects.create(doc_date=datetime.datetime(year, 1, 2), client=client, value=value)
+
+    def test_form_has_the_contact_selector(self):
+        """The form has the contact selector, and the client filter only when grouped by client."""
+        grouped = report_form_factory(LazyContactSale, crosstab_model="client__contact", group_by="client")()
+        ungrouped = report_form_factory(LazyContactSale, crosstab_model="client__contact")()
+        self.assertEqual([n for n in grouped.fields if n.endswith("_id")], ["client_id", "contact_id"])
+        self.assertEqual([n for n in ungrouped.fields if n.endswith("_id")], ["contact_id"])
+
+    def test_selection_and_remainder(self):
+        """A selected contact gets its column, the other contact's sales go to the remainder."""
+        rows = self.get_ajax_rows(LazyContactCrosstab, {"contact_id": [self.contacts[0].pk]})
+        selected = f"__total__CT{self.contacts[0].pk}"
+        self.assertEqual(
+            {row.pop("name"): row for row in rows},
+            {"Alice": {selected: 10, "__total__CT----": 0}, "Bob": {selected: 0, "__total__CT----": 5}},
+        )
