@@ -5,3 +5,9 @@ function = "slick_reporting/generator.py::ReportGenerator.__init__"
 rule = "PLR0917"
 reason = "Public constructor taking every report option, passed by keyword from ReportView; its 31 positional parameters predate qa-gates. Making them keyword-only breaks positional callers and needs a deprecation release."
 date = 2026-12-13
+
+[[exception]]
+function = "slick_reporting/forms.py::report_form_factory"
+rule = "PLR0917"
+reason = "Public form factory, called by keyword from ReportView; its 15 positional parameters predate qa-gates and group_by joins them as a keyword with a default. Making them keyword-only breaks positional callers and needs a deprecation release."
+date = 2026-12-30

@@ -250,6 +250,16 @@ def _default_foreign_key_widget(f_field):
     }
 
 
+def _drop_traversed_relation_filter(fkeys_map, model, crosstab_model, group_by):
+    """Remove the filter of the relation a traversing crosstab crosses, unless the report is grouped by it."""
+    if not crosstab_model or "__" not in crosstab_model:
+        return
+    root_name = crosstab_model.split("__")[0]
+    root_field = model._meta.get_field(root_name)
+    if hasattr(root_field, "attname") and root_name != (group_by or "").split("__")[0]:
+        fkeys_map.pop(root_field.attname, None)
+
+
 def report_form_factory(
     model,
     crosstab_model=None,
@@ -301,12 +311,7 @@ def report_form_factory(
     for excluded in excluded_fields:
         del fkeys_map[excluded]
 
-    if crosstab_model and "__" in crosstab_model:
-        root_name = crosstab_model.split("__")[0]
-        root_field = model._meta.get_field(root_name)
-        if hasattr(root_field, "attname") and root_name != (group_by or "").split("__")[0]:
-            fkeys_map.pop(root_field.attname, None)
-
+    _drop_traversed_relation_filter(fkeys_map, model, crosstab_model, group_by)
     fkeys_map = fkeys_filter_func(fkeys_map)
 
     def _make_fk_field(name, f_field):
