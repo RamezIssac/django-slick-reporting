@@ -287,6 +287,25 @@ class DynamicReportTest(BaseTestData, TestCase):
         grouped = {"report_model": "tests.SimpleSales", "group_by": "client", "columns": [titled]}
         self.assert_spec_error(grouped, "columns", "invalid")
 
+    def test_a_list_names_the_keys_it_does_not_take(self):
+        """Each key of an aggregate report, and a list without columns, is refused on its own key."""
+        spec = {"report_model": "tests.SimpleSales", "kind": "list", "columns": ["value"]}
+        message = "A 'list' report takes columns, total_columns, dates and filters only."
+        for key, value in (("group_by", "client"), ("time_series_pattern", "daily"), ("crosstab_field", "client")):
+            with self.assertRaises(ValidationError) as caught:
+                self.run_spec({**spec, key: value})
+            self.assertEqual(caught.exception.message_dict, {key: [message]})
+        with self.assertRaises(ValidationError) as caught:
+            self.run_spec({**spec, "columns": []})
+        self.assertEqual(caught.exception.message_dict, {"columns": ["At least one column is required."]})
+        self.assertEqual(caught.exception.error_dict["columns"][0].code, "required")
+
+    def test_a_list_reads_its_rows_once(self):
+        """The rows, with their total, come from one query."""
+        spec = {"report_model": "tests.SimpleSales", "kind": "list", "columns": ["value"], "total_columns": ["value"]}
+        with self.assertNumQueries(1):
+            self.run_spec(spec)
+
     def test_list_totals_cover_every_filtered_row(self):
         """The totals add all the rows the filters select, however many are shown; without the key there are none."""
         spec = {
@@ -1296,6 +1315,7 @@ class ChoiceLabelsTest(BaseTestData, TestCase):
                 ["Wax", None, "0", "No", None, "Billed", None],
             ],
         )
+        self.assertEqual({column["type"] for column in full["columns"][1:]}, {"choice"})
         self.assertTrue(all(type(value) is str for value in full["data"]["urgent"]))
 
     def test_stored_values_stay_for_code(self):
@@ -1374,3 +1394,4 @@ class ChoiceLabelsTest(BaseTestData, TestCase):
             caught.exception.message_dict,
             {"columns": ["choice_labels keeps the stored values of 'status' under 'status__raw'; rename that column."]},
         )
+        self.assertEqual(caught.exception.error_dict["columns"][0].code, "invalid")

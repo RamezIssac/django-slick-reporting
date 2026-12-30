@@ -869,7 +869,7 @@ class _DynamicReportGenerator(ReportGenerator):
     """Without crosstab_ids, pivots on the crosstab values in the report rows; labels relations with str(), and
     choices with their label when ``choice_labels`` is set."""
 
-    def __init__(self, scopes, choice_labels=False, **kwargs):
+    def __init__(self, scopes, choice_labels, **kwargs):
         self.scopes = scopes
         self.choice_labels = choice_labels
         super().__init__(**kwargs)
@@ -917,13 +917,13 @@ def _resolve_base_querysets(base_querysets):
 def _build_generator(kind, config, scopes, choice_labels):
     """Return the generator of a validated spec, with the filter labels of ``config`` as ids and its computation
     columns as fields."""
-    q_filters, config["kwargs_filters"] = prepare_filters(config["report_model"], config["kwargs_filters"])
+    config["kwargs_filters"] = prepare_filters(config["report_model"], config["kwargs_filters"])[1]
     for key in ("columns", "time_series_columns", "crosstab_columns"):
         if key in config:
             config[key] = [_build_field(column) for column in config[key]]
     if kind == "list":
-        return ListViewReportGenerator(q_filters=q_filters, **config)
-    return _DynamicReportGenerator(scopes, choice_labels, q_filters=q_filters, **config)
+        return ListViewReportGenerator(**config)
+    return _DynamicReportGenerator(scopes, choice_labels, **config)
 
 
 def run_dynamic_report(
