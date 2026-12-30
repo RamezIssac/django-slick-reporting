@@ -298,7 +298,21 @@ def report_form_factory(
     for excluded in excluded_fields:
         del fkeys_map[excluded]
 
+    if crosstab_model and "__" in crosstab_model:
+        root_field = model._meta.get_field(crosstab_model.split("__")[0])
+        if hasattr(root_field, "attname"):
+            fkeys_map.pop(root_field.attname, None)
+
     fkeys_map = fkeys_filter_func(fkeys_map)
+
+    def _make_fk_field(name, f_field):
+        field_attrs = foreign_key_widget_func(f_field)
+        if name in required:
+            field_attrs["required"] = True
+        field_attrs["initial"] = initial.get(name, "")
+        # The column the option carries: a key to a multi-table child targets the parent link, a relation.
+        field_attrs.setdefault("to_field_name", f_field.target_field.attname)
+        return f_field.formfield(**field_attrs)
 
     fkeys_list = []
     fields = OrderedDict()
@@ -331,13 +345,7 @@ def report_form_factory(
 
     for name, f_field in fkeys_map.items():
         fkeys_list.append(name)
-        field_attrs = foreign_key_widget_func(f_field)
-        if name in required:
-            field_attrs["required"] = True
-        field_attrs["initial"] = initial.get(name, "")
-        # The column the option carries: a key to a multi-table child targets the parent link, a relation.
-        field_attrs.setdefault("to_field_name", f_field.target_field.attname)
-        fields[name] = f_field.formfield(**field_attrs)
+        fields[name] = _make_fk_field(name, f_field)
 
     if crosstab_model:
         # todo Enhance, add tests , cover cases
@@ -359,7 +367,9 @@ def report_form_factory(
 
         if "__" in crosstab_model:  # traversing field, it won't be added naturally to the form
             if crosstab_field_klass.is_relation:
-                pass
+                fields[crosstab_field_klass.attname] = _make_fk_field(
+                    crosstab_field_klass.attname, crosstab_field_klass
+                )
             else:
                 fields[crosstab_field_related_name] = forms.MultipleChoiceField(
                     choices=get_choices_form_queryset_list(
