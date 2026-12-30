@@ -2,12 +2,13 @@ import json
 
 import datetime
 import pickle
+from decimal import Decimal
 from unittest import mock
 
 from django.contrib.auth.models import Permission, User
 from django.db.models import CASCADE, Count, Max, Min, OneToOneField, Sum
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
-from django.test import RequestFactory, TestCase, modify_settings
+from django.test import RequestFactory, TestCase, modify_settings, override_settings
 from django.utils import translation
 from django.utils.functional import lazy
 from django.utils.translation import get_language
@@ -301,6 +302,50 @@ class DynamicReportTest(BaseTestData, TestCase):
         self.assert_spec_error(spec, "time_series_pattern", "too_many_periods")
         spec["time_series_pattern"] = "annually"
         self.assertEqual(len(compact_response(self.run_spec(spec))["columns"]), 5)
+
+    def daily_spec(self, first_year, *columns):
+        """A daily split of the sales of a leap year, or of the years from ``first_year`` to it."""
+        return {
+            "report_model": "tests.SimpleSales",
+            "date_field": "doc_date",
+            "start_date": f"{first_year}-01-01",
+            "end_date": "2024-12-31",
+            "time_series_pattern": "daily",
+            "time_series_columns": list(columns) or [VALUE_SUM],
+        }
+
+    def test_a_daily_split_holds_a_whole_leap_year(self):
+        """One number over 366 days runs and adds up; a day more, or a second number, is refused."""
+        SimpleSales.objects.create(
+            doc_date=datetime.datetime(2024, 12, 31, 18),
+            client=self.client1,
+            product=self.product1,
+            quantity=1,
+            price=7,
+        )
+        compact = compact_response(self.run_spec(self.daily_spec(2024)))
+        self.assertEqual(len(compact["columns"]), 366)
+        self.assertEqual(compact["totals"]["value_sum_2024_12_31"], "7")
+        in_2024 = SimpleSales.objects.filter(doc_date__year=2024).aggregate(total=Sum("value"))["total"]
+        self.assertEqual(sum(map(Decimal, compact["totals"].values())), in_2024)
+        day_more = {**self.daily_spec(2024), "start_date": "2023-12-31"}
+        self.assert_spec_error(day_more, "time_series_pattern", "too_many_periods")
+        count = {"method": "Count", "field": "id"}
+        self.assert_spec_error(self.daily_spec(2024, VALUE_SUM, count), "spec", "too_large")
+
+    def test_a_project_sets_its_own_period_limit(self):
+        """The setting is read at each run, in both directions; the argument wins over it."""
+        with override_settings(SLICK_REPORTING_SETTINGS={"MAX_TIME_SERIES_PERIODS": 400}):
+            longer = {**self.daily_spec(2023), "start_date": "2023-12-01"}
+            self.assertEqual(len(compact_response(self.run_spec(longer))["columns"]), 397)
+        with override_settings(SLICK_REPORTING_SETTINGS={"MAX_TIME_SERIES_PERIODS": 30}):
+            with self.assertRaises(ValidationError) as caught:
+                self.run_spec(self.daily_spec(2024))
+            self.assertEqual(
+                caught.exception.message_dict["time_series_pattern"],
+                ["More than 30 periods; use a longer pattern or a shorter date range."],
+            )
+            self.assertEqual(len(self.run_spec(self.daily_spec(2024), max_time_series_periods=366)["columns"]), 366)
 
     def test_view_permission_is_required_on_every_model(self):
         self.request.user = self.limited_user
@@ -894,7 +939,12 @@ class DynamicReportNamedErrorsTest(BaseTestData, TestCase):
     def test_crosstab_ids_are_checked_against_the_crosstab_field(self):
         """A crosstab id of the wrong type is an error on crosstab_ids."""
         base = {"report_model": "tests.SimpleSales", "group_by": "product", "crosstab_columns": [VALUE_SUM]}
-        for crosstab_field, bad in (("client", "Client 1"), ("client", [1]), ("client", 10**30), ("doc_date", "soon")):
+        for crosstab_field, bad in (
+            ("client", "Client 1"),
+            ("client", [1]),
+            ("client", 10**30),
+            ("doc_date", "soon"),
+        ):
             spec = {**base, "crosstab_field": crosstab_field, "crosstab_ids": [bad]}
             message = f"{bad!r} is not a valid value for '{crosstab_field}'."
             self.assertEqual(self.errors(spec), {"crosstab_ids": [("invalid", message)]})

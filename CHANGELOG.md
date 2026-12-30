@@ -29,6 +29,11 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **A dynamic report splits a whole year by day.** The ``MAX_TIME_SERIES_PERIODS`` setting holds the most periods a
+  time series of ``run_dynamic_report`` may have, 366 by default (was a fixed 120). A project sets its own in
+  ``SLICK_REPORTING_SETTINGS``; the ``max_time_series_periods`` argument still wins for one run. The limit of 500
+  computed columns per report is unchanged.
+
 - **``empty_group_row``: a row for the records without a group value.** ``empty_group_row = True`` on a ``ReportView``
   or a ``ReportGenerator`` adds one last row, "Empty values", for the records whose ``group_by`` field is null or an
   empty text, added together; zero keeps its own row. A text names the row for one report

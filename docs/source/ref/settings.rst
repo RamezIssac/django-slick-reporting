@@ -100,6 +100,7 @@ Below are the default settings for django-slick-reporting. You can override them
             "lengthMenu": _("Show _MENU_ entries"),
             # ... DataTables' other words, translated
         },
+        "MAX_TIME_SERIES_PERIODS": 366,
         # LLM assistant settings
         "LLM_BACKEND": None,
         "LLM_BACKEND_OPTIONS": None,
@@ -152,6 +153,13 @@ Below are the default settings for django-slick-reporting. You can override them
    DataTables' ``language`` option (https://datatables.net/reference/option/language), translated in the active
    language by default. A project value replaces the whole dict, for example
    ``{"url": "//cdn.datatables.net/plug-ins/1.13.4/i18n/ar.json"}``.
+
+* MAX_TIME_SERIES_PERIODS:
+
+    The most periods the time series of a dynamic report may have (:ref:`headless_reports`), 366 by default: a daily
+    split of a whole year. For a daily split of two years set ``"MAX_TIME_SERIES_PERIODS": 731``. The limit of 500
+    computed columns per report stays: a daily year holds one number (366 columns), two numbers (732) are refused
+    with code ``too_large``.
 
 * LLM_BACKEND:
 

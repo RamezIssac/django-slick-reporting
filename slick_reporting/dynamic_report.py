@@ -31,7 +31,7 @@ from django.db.models import (
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 
-from .app_settings import get_end_date, get_start_date
+from .app_settings import SLICK_REPORTING_SETTINGS, SLICK_REPORTING_SETTINGS_DEFAULT, get_end_date, get_start_date
 from .fields import ComputationField
 from .generator import TIME_SERIES_DELTAS, ListViewReportGenerator, ReportGenerator
 from .helpers import NUMBER_COLUMN_TYPES, end_of_day_if_date_only, get_field_from_query_text
@@ -47,7 +47,7 @@ __all__ = [
 ]
 
 DEFAULT_EXCLUDED_MODELS = ("auth", "sessions")
-MAX_TIME_SERIES_PERIODS = 120
+MAX_TIME_SERIES_PERIODS = SLICK_REPORTING_SETTINGS_DEFAULT["MAX_TIME_SERIES_PERIODS"]
 MAX_CROSSTAB_IDS = 50
 MAX_COMPUTED_COLUMNS = 500
 FILTER_LOOKUPS = {
@@ -813,13 +813,16 @@ def run_dynamic_report(
     allowed_models=None,
     excluded_models=DEFAULT_EXCLUDED_MODELS,
     base_querysets=None,
-    max_time_series_periods=MAX_TIME_SERIES_PERIODS,
+    max_time_series_periods=None,
 ):
     """
     Validate ``spec`` (see ``DYNAMIC_REPORT_SPEC_SCHEMA``) against the models the user may view, narrowed by
     ``allowed_models`` and ``excluded_models``, and run it; return the full response. ``base_querysets`` maps a
     model to the queryset its rows come from, also when the spec reaches it through a relation.
+    ``max_time_series_periods`` replaces the ``MAX_TIME_SERIES_PERIODS`` setting for this run.
     """
+    if max_time_series_periods is None:
+        max_time_series_periods = SLICK_REPORTING_SETTINGS["MAX_TIME_SERIES_PERIODS"]
     scopes = _resolve_base_querysets(base_querysets)
     kind, config, relations, series_periods = _clean_spec(
         spec, request, allowed_models, excluded_models, max_time_series_periods, scopes

@@ -103,7 +103,7 @@ Dynamic reports from a JSON spec
 --------------------------------
 
 ``run_dynamic_report(spec, request, allowed_models=None, excluded_models=DEFAULT_EXCLUDED_MODELS,
-base_querysets=None)`` validates ``spec`` and returns the report full response, ready for ``compact_response()``.
+base_querysets=None, max_time_series_periods=None)`` validates ``spec`` and returns the report full response, ready for ``compact_response()``.
 ``DYNAMIC_REPORT_SPEC_SCHEMA`` is the JSON Schema of the spec, and
 ``describe_dynamic_report_models(request, allowed_models=None, excluded_models=DEFAULT_EXCLUDED_MODELS)`` lists
 the usable models and fields in the shape of the LLM assistant catalog.
@@ -182,8 +182,9 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
     covers the whole day. Missing dates take the report defaults.
 ``time_series_pattern``, ``time_series_columns``
     ``daily``, ``weekly``, ``bi-weekly``, ``monthly``, ``quarterly``, ``semiannually`` or ``annually``,
-    with the computation columns to repeat per period. Needs ``date_field``. At most 120 periods
-    (``max_time_series_periods``). ``time_series_columns`` or a ``__time_series__`` column without
+    with the computation columns to repeat per period. Needs ``date_field``. At most 366 periods, a daily split of
+    a whole year, else code ``too_many_periods``. The ``MAX_TIME_SERIES_PERIODS`` setting changes the limit for a
+    project (:ref:`settings`), the ``max_time_series_periods`` argument for one run. ``time_series_columns`` or a ``__time_series__`` column without
     ``time_series_pattern`` raises code ``required``.
 ``crosstab_field``, ``crosstab_ids``, ``crosstab_columns``, ``crosstab_compute_remainder``
     The field path to pivot on, up to 50 of its values, the computation columns per value, and whether to
