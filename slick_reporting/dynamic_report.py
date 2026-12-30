@@ -914,6 +914,18 @@ def _resolve_base_querysets(base_querysets):
     return scopes
 
 
+def _build_generator(kind, config, scopes, choice_labels):
+    """Return the generator of a validated spec, with the filter labels of ``config`` as ids and its computation
+    columns as fields."""
+    q_filters, config["kwargs_filters"] = prepare_filters(config["report_model"], config["kwargs_filters"])
+    for key in ("columns", "time_series_columns", "crosstab_columns"):
+        if key in config:
+            config[key] = [_build_field(column) for column in config[key]]
+    if kind == "list":
+        return ListViewReportGenerator(q_filters=q_filters, **config)
+    return _DynamicReportGenerator(scopes, choice_labels, q_filters=q_filters, **config)
+
+
 def run_dynamic_report(
     spec,
     request,
@@ -946,14 +958,7 @@ def run_dynamic_report(
             scoped_pks = report_model._default_manager.filter(scope).values("pk")
             main_queryset = main_queryset.filter(pk__in=scoped_pks)
         config["main_queryset"] = main_queryset
-        q_filters, config["kwargs_filters"] = prepare_filters(report_model, config["kwargs_filters"])
-        for key in ("columns", "time_series_columns", "crosstab_columns"):
-            if key in config:
-                config[key] = [_build_field(column) for column in config[key]]
-        if kind == "list":
-            generator = ListViewReportGenerator(q_filters=q_filters, **config)
-        else:
-            generator = _DynamicReportGenerator(scopes, choice_labels, q_filters=q_filters, **config)
+        generator = _build_generator(kind, config, scopes, choice_labels)
         crosstab_width = len(generator.crosstab_ids) + int(bool(config.get("crosstab_compute_remainder")))
         computed = (
             len(config.get("columns", []))

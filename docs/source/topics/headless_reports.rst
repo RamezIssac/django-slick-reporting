@@ -171,7 +171,12 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
 
     .. code-block:: python
 
-        spec = {"report_model": "jobs.Task", "kind": "list", "columns": ["name", "status", "urgent"], "choice_labels": True}
+        spec = {
+            "report_model": "jobs.Task",
+            "kind": "list",
+            "columns": ["name", "status", "urgent"],
+            "choice_labels": True,
+        }
         run_dynamic_report(spec, request)["data"]
         # {"name": ["Paint"], "status": ["Done"], "urgent": ["Yes"],
         #  "status__raw": ["done"], "urgent__raw": [True]}
