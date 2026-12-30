@@ -266,6 +266,7 @@ def report_form_factory(
     time_series_selector_allow_empty=False,
     add_start_date=True,
     add_end_date=True,
+    group_by=None,
 ):
     """
     Create a Report Form based on the report_model passed by
@@ -283,6 +284,8 @@ def report_form_factory(
     :param excluded_fields: a list of fields to be excluded from the report form
     :param initial a dict for fields initial
     :param required a list of fields that should be marked as required
+    :param group_by: the report's group_by; a crosstab on a traversing field keeps the filter of the relation
+           it traverses only when the report is grouped by that relation.
     :return:
     """
     crosstab_field_related_name = ""
@@ -299,8 +302,9 @@ def report_form_factory(
         del fkeys_map[excluded]
 
     if crosstab_model and "__" in crosstab_model:
-        root_field = model._meta.get_field(crosstab_model.split("__")[0])
-        if hasattr(root_field, "attname"):
+        root_name = crosstab_model.split("__")[0]
+        root_field = model._meta.get_field(root_name)
+        if hasattr(root_field, "attname") and root_name != (group_by or "").split("__")[0]:
             fkeys_map.pop(root_field.attname, None)
 
     fkeys_map = fkeys_filter_func(fkeys_map)

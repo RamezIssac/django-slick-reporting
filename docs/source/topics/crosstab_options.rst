@@ -46,6 +46,17 @@ You can also crosstab on a traversing field. In the example below we extend the 
         class CrosstabWithTraversingField(CrosstabReport):
             crosstab_field = "product__size"
 
+The form of this report shows the "Size" selector and leaves out the "Product" filter of the relation it traverses.
+A report grouped by that relation (``group_by = "product"``) keeps the filter, it picks the rows.
+To show the filter on another report, add it back in ``fkeys_filter_func_hook``:
+
+.. code-block:: python
+
+        class CrosstabWithTraversingFieldAndProductFilter(CrosstabWithTraversingField):
+            @staticmethod
+            def fkeys_filter_func_hook(fkeys_dict):
+                return {**fkeys_dict, "product_id": SalesTransaction._meta.get_field("product")}
+
 
 Customizing the crosstab ids
 ----------------------------

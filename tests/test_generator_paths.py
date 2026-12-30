@@ -580,3 +580,43 @@ class TestCrosstabFormForeignKeyDeduplication(TestCase):
         self.assertIn("flag", form.fields)
         self.assertIn("contact_id", form.fields)
         self.assertEqual(list(form.foreign_keys.keys()), ["contact_id"])
+
+
+class TestCrosstabGroupedByTraversedRelation(TestCase):
+    """A crosstab on a traversing field keeps the filter of the relation the report is grouped by."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.alice = Client.objects.create(name="Alice", slug="alice", notes="", sex="FEMALE")
+        cls.carol = Client.objects.create(name="Carol", slug="carol", notes="", sex="FEMALE")
+        product = Product.objects.create(name="P1", slug="p1")
+        for client, quantity in [(cls.alice, 10), (cls.carol, 30)]:
+            SimpleSales.objects.create(doc_date=MID, client=client, product=product, quantity=quantity, price=1)
+        cls.request = RequestFactory().get("/")
+        cls.request.user = User.objects.create_superuser("owner", "owner@example.com", "x")
+
+    def test_factory_keeps_root_fk_when_grouped_by_it(self):
+        for group_by in ("client", "client__contact"):
+            form = report_form_factory(SimpleSales, crosstab_model="client__sex", group_by=group_by)()
+            self.assertIn("client_id", form.fields)
+            self.assertIn("sex", form.fields)
+
+    def test_model_filter_takes_required_and_initial_by_name(self):
+        form = report_form_factory(
+            SimpleSales, crosstab_model="client__sex", required=["product_id"], initial={"product_id": [7]}
+        )()
+        self.assertTrue(form.fields["product_id"].required)
+        self.assertEqual(form.fields["product_id"].initial, [7])
+
+    def test_view_filters_rows_by_the_grouped_relation(self):
+        class SexPerClient(ReportView):
+            report_model = SimpleSales
+            date_field = "doc_date"
+            group_by = "client"
+            crosstab_field = "client__sex"
+            crosstab_columns = [ComputationField.create(Count, "id", name="count_id")]
+            columns = ["name", "__crosstab__"]
+
+        params = {"start_date": START, "end_date": END, "client_id": [self.alice.pk], "sex": ["FEMALE"]}
+        result = SexPerClient.run(self.request, params)
+        self.assertEqual(result["data"]["name"], ["Alice"])
