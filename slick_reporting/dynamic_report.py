@@ -18,6 +18,7 @@ from django.core.exceptions import (
     ValidationError,
 )
 from django.db.models import (
+    BooleanField,
     CharField,
     DateField,
     ForeignKey,
@@ -28,6 +29,7 @@ from django.db.models import (
     QuerySet,
     TextField,
 )
+from django.utils.hashable import make_hashable
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 
@@ -141,6 +143,12 @@ DYNAMIC_REPORT_SPEC_SCHEMA = {
             "type": "string",
             "description": "The text of the last row, which holds the rows without a group_by value (null or an "
             "empty text) when there are any; default: 'Empty values'.",
+        },
+        "choice_labels": {
+            "type": "boolean",
+            "default": False,
+            "description": "Show the values of choice and yes/no fields by their label, in the reader's language "
+            "('Done', 'Yes'), not as stored ('done', true). Filters and crosstab_ids take the stored value.",
         },
         "columns": {
             "type": "array",
@@ -568,6 +576,13 @@ class _SpecValidator:
                 self.add_error(key, f"Column name {name!r} is used more than once.")
             seen.add(name)
 
+    def boolean(self, key):
+        """Return the spec's true or false under ``key``, false by default; any other value is an error."""
+        value = self.spec.get(key, False)
+        if not isinstance(value, bool):
+            self.add_error(key, "Expected true or false.")
+        return value
+
     def date(self, key):
         value = self.spec.get(key)
         if value in (None, ""):
@@ -721,6 +736,7 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
         "start_date": start_date,
         "end_date": end_date,
         "kwargs_filters": filters,
+        "choice_labels": validator.boolean("choice_labels"),
     }
     series_periods = 1
     columns = spec.get("columns") or []
@@ -794,13 +810,10 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
 
         if crosstab_field:
             field = validator.resolve_path(report_model, crosstab_field, "crosstab_field")
-            remainder = spec.get("crosstab_compute_remainder", False)
-            if not isinstance(remainder, bool):
-                validator.add_error("crosstab_compute_remainder", "Expected true or false.")
             config.update(
                 crosstab_field=crosstab_field,
                 crosstab_ids=validator.crosstab_ids(field, crosstab_field),
-                crosstab_compute_remainder=remainder,
+                crosstab_compute_remainder=validator.boolean("crosstab_compute_remainder"),
                 crosstab_columns=validator.computations(report_model, "crosstab_columns", required=True),
             )
 
@@ -819,11 +832,46 @@ def _empty_group_row(spec, kind):
     return text or True
 
 
-class _DynamicReportGenerator(ReportGenerator):
-    """Without crosstab_ids, pivots on the crosstab values in the report rows; labels relations with str()."""
+def _choice_labels(field):
+    """Return the label of each value of a choice or yes/no field, empty for any other field."""
+    if field.choices:
+        return dict(make_hashable(field.flatchoices))
+    if isinstance(field, BooleanField):
+        messages = SLICK_REPORTING_SETTINGS["MESSAGES"]
+        return {True: messages["yes"], False: messages["no"]}
+    return {}
 
-    def __init__(self, scopes, **kwargs):
+
+def _show_choice_labels(generator, response):
+    """Replace the choice and yes/no values in ``response`` by their labels, in the reader's language. The stored
+    values stay in its ``data`` under ``<column>__raw``, which is not a column."""
+    fields = {column["name"]: column["ref"] for column in generator.parsed_columns if column["source"] == "database"}
+    data, empty_row = response["data"], response["metadata"]["empty_group_row"]
+    for column in response["columns"]:
+        name, raw_name = column["name"], f"{column['name']}__raw"
+        labels = _choice_labels(fields[name]) if name in fields else {}
+        if not labels:
+            continue
+        if raw_name in data:
+            message = f"choice_labels keeps the stored values of '{name}' under '{raw_name}'; rename that column."
+            raise ValidationError({"columns": ValidationError(message, code="invalid")})
+        column["type"] = "choice"
+        shown, data[raw_name] = data[name], list(data[name])
+        for index, value in enumerate(data[raw_name]):
+            if index == empty_row:
+                # The row of the records without a group value holds a text, not a stored value.
+                data[raw_name][index] = None
+            elif make_hashable(value) in labels:
+                shown[index] = str(labels[make_hashable(value)])
+
+
+class _DynamicReportGenerator(ReportGenerator):
+    """Without crosstab_ids, pivots on the crosstab values in the report rows; labels relations with str(), and
+    choices with their label when ``choice_labels`` is set."""
+
+    def __init__(self, scopes, choice_labels=False, **kwargs):
         self.scopes = scopes
+        self.choice_labels = choice_labels
         super().__init__(**kwargs)
 
     def _parse(self):
@@ -841,6 +889,8 @@ class _DynamicReportGenerator(ReportGenerator):
             related = self.scopes.get(field.related_model, field.related_model._default_manager.all())
             objects = related.in_bulk(self.crosstab_ids, field_name=field.target_field.name)
             self.crosstab_labels = {str(key): str(obj) for key, obj in objects.items()}
+        elif field is not None and self.choice_labels:
+            self.crosstab_labels = {str(key): str(label) for key, label in _choice_labels(field).items()}
         super()._parse()
 
     def group_label(self, row, data):
@@ -884,7 +934,7 @@ def run_dynamic_report(
     kind, config, relations, series_periods = _clean_spec(
         spec, request, allowed_models, excluded_models, max_time_series_periods, scopes
     )
-    report_model = config["report_model"]
+    report_model, choice_labels = config["report_model"], config.pop("choice_labels")
     config["empty_group_row"] = _empty_group_row(spec, kind)
     try:
         main_queryset = scopes.get(report_model, report_model._default_manager.all())
@@ -903,7 +953,7 @@ def run_dynamic_report(
         if kind == "list":
             generator = ListViewReportGenerator(q_filters=q_filters, **config)
         else:
-            generator = _DynamicReportGenerator(scopes, q_filters=q_filters, **config)
+            generator = _DynamicReportGenerator(scopes, choice_labels, q_filters=q_filters, **config)
         crosstab_width = len(generator.crosstab_ids) + int(bool(config.get("crosstab_compute_remainder")))
         computed = (
             len(config.get("columns", []))
@@ -914,12 +964,15 @@ def run_dynamic_report(
             message = f"The report would compute {computed} columns, above {MAX_COMPUTED_COLUMNS}."
             raise ValidationError({"spec": ValidationError(message, code="too_large")})
         data = generator.get_report_data()
-        return generator.get_full_response(
+        response = generator.get_full_response(
             data=data,
             report_slug="dynamic_report",
             chart_settings=[],
             default_chart_title=spec.get("title") or report_model._meta.verbose_name_plural,
         )
+        if choice_labels:
+            _show_choice_labels(generator, response)
+        return response
     except (FieldDoesNotExist, FieldError, ImproperlyConfigured, KeyError, ValueError, TypeError) as error:
         raise ValidationError({"spec": ValidationError(str(error), code="invalid_spec")}) from error
     except ValidationError as error:

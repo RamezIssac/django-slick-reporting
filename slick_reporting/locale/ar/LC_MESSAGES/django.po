@@ -47,6 +47,14 @@ msgid "Empty values"
 msgstr "قيم فارغة"
 
 #: app_settings.py:129
+msgid "Yes"
+msgstr "نعم"
+
+#: app_settings.py:130
+msgid "No"
+msgstr "لا"
+
+#: app_settings.py:129
 msgid "Chart could not be loaded:"
 msgstr "تعذر تحميل الرسم البياني:"
 

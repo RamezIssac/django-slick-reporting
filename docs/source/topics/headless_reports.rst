@@ -159,6 +159,29 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
 ``empty_group_row``
     The text of the last row, which holds the rows without a ``group_by`` value (null or an empty text) when the
     filtered data has any. Default: "Empty values" in the reader's language. See :ref:`empty_group_row_topic`.
+``choice_labels``
+    ``true`` shows the values of choice and yes/no fields by their label in the reader's language: ``done`` reads
+    ``Done``, ``true`` reads ``Yes`` (``نعم`` for an Arabic reader). It covers the columns of a ``list``, the
+    columns and the group values of an ``aggregate`` report, and the headings of a ``crosstab_field`` with choices.
+    Default ``false``: a saved spec, and code that compares the values, read what they read before.
+
+    A choice field uses its ``choices``, a yes/no field without ``choices`` the ``yes`` and ``no`` texts of the
+    ``MESSAGES`` setting. A value outside the ``choices`` and an empty cell stay as they are, and a computation
+    (``Max`` of a choice field) keeps the stored value.
+
+    .. code-block:: python
+
+        spec = {"report_model": "jobs.Task", "kind": "list", "columns": ["name", "status", "urgent"], "choice_labels": True}
+        run_dynamic_report(spec, request)["data"]
+        # {"name": ["Paint"], "status": ["Done"], "urgent": ["Yes"],
+        #  "status__raw": ["done"], "urgent__raw": [True]}
+
+    The stored values stay in ``data`` under ``<column>__raw``, row by row, for code that reads them. They are not
+    columns: the table, the exports and ``compact_response()`` leave them out. A labeled column has type ``text``
+    in ``compact_response()``.
+
+    Note: write ``filters`` and ``crosstab_ids`` with the stored value (``{"status": "done"}``) and not the label,
+    because the label changes with the reader's language.
 ``columns``
     Field paths and computation columns. Field paths resolve on the ``group_by`` related model when
     ``group_by`` is a relation (``name``, ``email``), else on ``report_model``. A computation column is

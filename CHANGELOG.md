@@ -29,6 +29,12 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **Choice and yes/no values by their label in a dynamic spec.** ``"choice_labels": true`` shows "Done" for
+  ``done`` and "Yes" for ``True``, in the reader's language, in the columns of a list, the group values and the
+  crosstab headings. The stored values stay in the full response's ``data`` under ``<column>__raw``. The default is
+  ``false``: saved specs, and code that compares the values, read what they read before. ``MESSAGES`` has two new
+  words, ``yes`` and ``no``.
+
 - **A total row under a list in a dynamic spec.** ``"total_columns": ["value"]`` names the numeric columns of a
   ``list`` report to total, as ``total_columns`` does on a report class. The totals cover every row the filters
   select, also when ``compact_response(max_rows=...)`` or the table's pages show fewer. A list without the key has

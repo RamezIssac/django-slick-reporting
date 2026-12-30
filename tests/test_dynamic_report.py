@@ -25,7 +25,7 @@ from slick_reporting.generator import ReportGenerator
 from slick_reporting.helpers import compact_response
 from slick_reporting.registry import field_registry
 
-from .models import Client, Contact, Product, SalesWithFlag, SimpleSales, UserJoined
+from .models import Client, Contact, Product, SalesWithFlag, SimpleSales, Task, UserJoined
 from .tests import BaseTestData, year
 
 ALLOWED = ["tests.SimpleSales", "tests.Client", "tests.Product"]
@@ -1257,3 +1257,120 @@ class DynamicReportTitlesTest(BaseTestData, TestCase):
     def test_a_computation_built_in_python_keeps_its_title(self):
         """ComputationField.create keeps its 'Sum value' title."""
         self.assertEqual(ComputationField.create(Sum, "value", name="titles_sum_value").verbose_name, "Sum value")
+
+
+class ChoiceLabelsTest(BaseTestData, TestCase):
+    """``choice_labels`` shows choice and yes/no values by their label and keeps the stored values for code."""
+
+    COLUMNS = ("name", "status", "priority", "urgent", "approved", "billable")
+
+    @classmethod
+    def setUpTestData(cls):
+        """Three tasks: values in a named group of choices, a value outside the choices, empty ones."""
+        super().setUpTestData()
+        Task.objects.create(
+            name="Paint", client=cls.client1, status="done", priority=2, urgent=True, approved=False, hours=5
+        )
+        Task.objects.create(name="Sand", client=cls.client2, status="todo", billable=False, approved=True, hours=2)
+        Task.objects.create(name="Wax", status="", priority=0, hours=1)
+
+    def run_spec(self, language="en", **spec):
+        """Run a spec on the tasks as a reader of ``language``; return the full response."""
+        request = RequestFactory().get("/")
+        request.user = self.user
+        allowed = ["tests.Task", "tests.Client"]
+        with translation.override(language):
+            return run_dynamic_report({"report_model": "tests.Task", **spec}, request, allowed_models=allowed)
+
+    def test_list_values_read_by_their_label(self):
+        """Each kind of choice and yes/no value; a value outside the choices and an empty one stay."""
+        full = self.run_spec(kind="list", columns=[*self.COLUMNS, "client__sex"], choice_labels=True)
+        compact = compact_response(full)
+        self.assertEqual([column["name"] for column in compact["columns"]], [*self.COLUMNS, "client__sex"])
+        self.assertEqual({column["type"] for column in compact["columns"]}, {"text"})
+        self.assertEqual(
+            compact["rows"],
+            [
+                ["Paint", "Done", "High", "Yes", "No", "Billed", "Male"],
+                ["Sand", "To do", "Low", "No", "Yes", "Free", "Female"],
+                ["Wax", None, "0", "No", None, "Billed", None],
+            ],
+        )
+        self.assertTrue(all(type(value) is str for value in full["data"]["urgent"]))
+
+    def test_stored_values_stay_for_code(self):
+        """``<column>__raw`` holds the stored value of each row, also for a report without rows."""
+        full = self.run_spec(kind="list", columns=["name", "status", "urgent"], choice_labels=True)
+        self.assertEqual(sorted(full["data"]), ["name", "status", "status__raw", "urgent", "urgent__raw"])
+        self.assertEqual(full["data"]["status__raw"], ["done", "todo", ""])
+        self.assertEqual(full["data"]["urgent__raw"], [True, False, False])
+        spec = {"kind": "list", "columns": ["status"], "filters": {"status": "dropped"}, "choice_labels": True}
+        self.assertEqual(self.run_spec(**spec)["data"], {"status": [], "status__raw": []})
+
+    def test_values_are_stored_ones_by_default(self):
+        """Without the key, or with false, a response has the stored values and no other key."""
+        plain = self.run_spec(kind="list", columns=list(self.COLUMNS))
+        self.assertEqual(sorted(plain["data"]), sorted(self.COLUMNS))
+        self.assertEqual(plain["data"]["status"], ["done", "todo", ""])
+        self.assertEqual(plain["data"]["urgent"], [True, False, False])
+        self.assertEqual(plain, self.run_spec(kind="list", columns=list(self.COLUMNS), choice_labels=False))
+
+    def test_labels_are_in_the_reader_language(self):
+        """The yes/no words are translated, and a project may set its own."""
+        spec = {"kind": "list", "columns": ["urgent"], "choice_labels": True}
+        self.assertEqual(self.run_spec("ar", **spec)["data"]["urgent"], ["نعم", "لا", "لا"])
+        self.assertEqual(self.run_spec("de", **spec)["data"]["urgent"], ["Ja", "Nein", "Nein"])
+        with override_settings(SLICK_REPORTING_SETTINGS={"MESSAGES": {"yes": "On"}}):
+            self.assertEqual(self.run_spec(**spec)["data"]["urgent"], ["On", "No", "No"])
+
+    def test_group_values_read_by_their_label(self):
+        """Grouped by a choice, by a yes/no field, by a choice over a relation and by a record with a choice column."""
+        hours = {"method": "Sum", "field": "hours", "name": "hours"}
+
+        def rows(**spec):
+            compact = compact_response(self.run_spec(columns=spec.pop("columns", [hours]), choice_labels=True, **spec))
+            return sorted(compact["rows"], key=str), compact["totals"]
+
+        self.assertEqual(
+            rows(group_by="status"), ([["Done", "5"], ["Empty values", "1"], ["To do", "2"]], {"hours": "8"})
+        )
+        self.assertEqual(rows(group_by="urgent")[0], [["No", "3"], ["Yes", "5"]])
+        self.assertEqual(rows(group_by="client__sex")[0], [["Empty values", "1"], ["Female", "2"], ["Male", "5"]])
+        self.assertEqual(
+            rows(group_by="client", columns=["sex", hours])[0],
+            [["Client 1", "Male", "5"], ["Client 2", "Female", "2"], ["Empty values", None, "1"]],
+        )
+
+    def test_the_row_without_a_group_value_keeps_its_text(self):
+        """Its text is no stored value, also when it reads like one."""
+        hours = {"method": "Sum", "field": "hours", "name": "hours"}
+        full = self.run_spec(group_by="status", columns=[hours], choice_labels=True, empty_group_row="done")
+        self.assertEqual(full["data"]["status"][-1], "done")
+        self.assertIsNone(full["data"]["status__raw"][-1])
+        self.assertEqual(sorted(full["data"]["status__raw"][:-1]), ["done", "todo"])
+
+    def test_crosstab_headings_read_by_their_label(self):
+        """A choice or yes/no crosstab_field heads its columns by label; without the key by the stored value."""
+        hours = {"method": "Sum", "field": "hours", "name": "hours", "verbose_name": "Hours"}
+
+        def labels(field, language="en", **spec):
+            full = self.run_spec(language, columns=[], crosstab_field=field, crosstab_columns=[hours], **spec)
+            return [str(column["verbose_name"]) for column in full["columns"]]
+
+        self.assertEqual(labels("priority", choice_labels=True), ["Hours priority 0", "Hours Low", "Hours High"])
+        self.assertEqual(labels("urgent", "ar", choice_labels=True), ["Hours لا", "Hours نعم"])
+        self.assertEqual(labels("urgent"), ["Hours urgent False", "Hours urgent True"])
+
+    def test_errors_are_on_their_key(self):
+        """A value that is not true or false, and a column named as the stored values are."""
+        with self.assertRaises(ValidationError) as caught:
+            self.run_spec(kind="list", columns=["name"], choice_labels="yes")
+        self.assertEqual(caught.exception.message_dict, {"choice_labels": ["Expected true or false."]})
+        taken = {"method": "Sum", "field": "hours", "name": "status__raw"}
+        self.assertEqual(self.run_spec(group_by="status", columns=[taken])["data"]["status__raw"][-1], 1)
+        with self.assertRaises(ValidationError) as caught:
+            self.run_spec(group_by="status", columns=[taken], choice_labels=True)
+        self.assertEqual(
+            caught.exception.message_dict,
+            {"columns": ["choice_labels keeps the stored values of 'status' under 'status__raw'; rename that column."]},
+        )
