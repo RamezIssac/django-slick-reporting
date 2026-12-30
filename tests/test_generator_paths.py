@@ -614,6 +614,13 @@ class TestCrosstabGroupedByTraversedRelation(TestCase):
         self.assertTrue(form.fields["product_id"].required)
         self.assertEqual(form.fields["product_id"].initial, [7])
 
+    def test_widget_func_receives_the_foreign_key(self):
+        """``foreign_key_widget_func`` builds each filter from the foreign key it is given."""
+        form = report_form_factory(
+            SimpleSales, foreign_key_widget_func=lambda f_field: {"required": False, "label": f"By {f_field.name}"}
+        )()
+        self.assertEqual(form.fields["client_id"].label, "By client")
+
     def test_view_filters_rows_by_the_grouped_relation(self):
         class SexPerClient(ReportView):
             report_model = SimpleSales
