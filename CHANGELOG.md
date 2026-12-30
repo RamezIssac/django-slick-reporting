@@ -29,6 +29,11 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **A total row under a list in a dynamic spec.** ``"total_columns": ["value"]`` names the numeric columns of a
+  ``list`` report to total, as ``total_columns`` does on a report class. The totals cover every row the filters
+  select, also when ``compact_response(max_rows=...)`` or the table's pages show fewer. A list without the key has
+  no totals, as before.
+
 - **A title for each column of a list in a dynamic spec.** ``columns`` of a ``list`` report takes
   ``{"field": "client__name", "verbose_name": "Client"}`` next to a plain path. Two related names in one list both
   read "Name" before. The column's name stays its path, and a plain path keeps the field's own title.

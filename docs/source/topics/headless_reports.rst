@@ -148,8 +148,8 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
     The model holding the rows, as ``app_label.ModelName``.
 ``kind``
     ``aggregate`` (default) computes the columns per ``group_by`` value, or one total row without ``group_by``.
-    ``list`` returns the matching ``report_model`` rows; it takes ``columns`` (field paths, plain or titled), dates
-    and filters only.
+    ``list`` returns the matching ``report_model`` rows; it takes ``columns`` (field paths, plain or titled),
+    ``total_columns``, dates and filters only.
 ``title``
     Used as the report title.
 ``group_by``
@@ -186,6 +186,17 @@ The keys follow the configuration of the LLM assistant (``run_llm_report_config`
 
     The column keeps its path as its name (``client__name``) in ``data``, in ``compact_response()`` and for
     ordering. Without a ``verbose_name``, or with an empty one, the title is the field's own.
+``total_columns``
+    The names of the ``list`` columns to total, for example ``["value"]``: numeric fields among ``columns``. The
+    total adds every row the filters and dates select, and an empty cell counts as 0. A list without it has no
+    totals. An ``aggregate`` report totals its ``Sum`` and ``Count`` columns by itself and refuses the key.
+
+    Worked example: five sales of 10, 20, 30, 40 and 50 with ``"total_columns": ["value"]`` and
+    ``compact_response(full_response, max_rows=2)`` give the rows 10 and 20, ``"totals": {"value": "150"}``,
+    ``"row_count": 5`` and ``"truncated": True``. The page's table shows 150 in its footer on every page.
+
+    Note: name columns whose sum means something, ``value`` and not ``price`` or a rate, because every named
+    column gets a total. On a path over a to-many relation, a value repeated on several rows is added once per row.
 
     A computation column without ``verbose_name`` is titled from its method and the field's own verbose name,
     in the reader's language: ``Total value``, ``Average price``, ``Lowest price``, ``Highest price``, and

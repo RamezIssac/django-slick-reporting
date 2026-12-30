@@ -149,6 +149,12 @@ DYNAMIC_REPORT_SPEC_SCHEMA = {
             # Readers take the methods from the first object here: _computation_schema stays before the others.
             "items": {"oneOf": [{"type": "string"}, _computation_schema, _list_column_schema]},
         },
+        "total_columns": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Names of the numeric columns of a 'list' report to total over all its rows, also when "
+            "fewer rows are shown. An 'aggregate' report totals its Sum and Count columns by itself.",
+        },
         "date_field": {"type": "string", "description": "Date or datetime field path used by the date range."},
         "start_date": {"type": "string", "format": "date-time"},
         "end_date": {
@@ -525,15 +531,32 @@ class _SpecValidator:
         return (path, {"verbose_name": title}) if title else path
 
     def list_columns(self, report_model, columns):
-        """Validate the keys and the columns of a list report; return the columns."""
+        """Validate the keys and the columns of a list report; return its columns and the ones to total."""
         for key in ("group_by", "time_series_pattern", "crosstab_field", *TIME_SERIES_KEYS, *CROSSTAB_KEYS):
             if self.spec.get(key):
-                self.add_error(key, "A 'list' report takes columns, dates and filters only.")
+                self.add_error(key, "A 'list' report takes columns, total_columns, dates and filters only.")
         if not columns:
             self.add_error("columns", "At least one column is required.", code="required")
         cleaned = [self.list_column(report_model, column) for column in columns]
-        self.check_unique_names([column[0] if isinstance(column, tuple) else column for column in cleaned], "columns")
-        return cleaned
+        paths = [column[0] if isinstance(column, tuple) else column for column in cleaned]
+        self.check_unique_names(paths, "columns")
+        return {"columns": cleaned, "total_columns": self.total_columns(report_model, paths)}
+
+    def total_columns(self, report_model, paths):
+        """Validate the names of the list columns to total, numeric ones among ``paths``; return them."""
+        names = self.spec.get("total_columns") or []
+        if not isinstance(names, list):
+            self.add_error("total_columns", "Expected a list of column names.")
+            return []
+        for name in names:
+            if name is None or name not in paths:
+                self.add_error("total_columns", f"{name!r} is not one of the columns.")
+                continue
+            field = get_field_from_query_text(name, report_model)
+            error = _value_type("Sum", field, name)[1]
+            if error or field.choices:
+                self.add_error("total_columns", error or f"'{name}' holds choices, which do not add up.")
+        return names
 
     def check_unique_names(self, columns, key):
         seen = set()
@@ -706,8 +729,11 @@ def _clean_spec(spec, request, allowed_models, excluded_models, max_time_series_
         columns = []
 
     if kind == "list":
-        config["columns"] = validator.list_columns(report_model, columns)
+        config.update(validator.list_columns(report_model, columns))
     else:
+        if spec.get("total_columns"):
+            message = "An 'aggregate' report totals its Sum and Count columns; total_columns is for a 'list' report."
+            validator.add_error("total_columns", message)
         group_by = spec.get("group_by") or None
         group_by_field = validator.resolve_path(report_model, group_by, "group_by") if group_by else None
         if group_by_field is not None and "__" not in group_by:

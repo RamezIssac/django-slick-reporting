@@ -383,3 +383,22 @@ class LazyContactSale(models.Model):
     doc_date = models.DateTimeField(_("date"), db_index=True)
     client = models.ForeignKey(LazyContactClient, on_delete=models.CASCADE)
     value = models.DecimalField(_("value"), max_digits=19, decimal_places=2, default=0)
+
+
+class Task(models.Model):
+    """A job with a value list in text, in numbers and in groups, and with yes/no fields."""
+
+    class Priority(models.IntegerChoices):
+        LOW = 1, _("Low")
+        HIGH = 2, _("High")
+
+    STATUS_CHOICES = [("todo", "To do"), ("Closed", [("done", _("Done")), ("dropped", "Dropped")])]
+
+    name = models.CharField(max_length=50)
+    client = models.ForeignKey(Client, null=True, on_delete=models.CASCADE)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, blank=True)
+    priority = models.IntegerField(choices=Priority.choices, default=Priority.LOW)
+    urgent = models.BooleanField(default=False)
+    approved = models.BooleanField(null=True)
+    billable = models.BooleanField(default=True, choices=[(True, "Billed"), (False, "Free")])
+    hours = models.IntegerField(default=1)

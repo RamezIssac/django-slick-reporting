@@ -287,6 +287,60 @@ class DynamicReportTest(BaseTestData, TestCase):
         grouped = {"report_model": "tests.SimpleSales", "group_by": "client", "columns": [titled]}
         self.assert_spec_error(grouped, "columns", "invalid")
 
+    def test_list_totals_cover_every_filtered_row(self):
+        """The totals add all the rows the filters select, however many are shown; without the key there are none."""
+        spec = {
+            "report_model": "tests.SimpleSales",
+            "kind": "list",
+            "columns": ["slug", {"field": "value", "verbose_name": "Amount"}, "quantity"],
+            "filters": {"client__name__in": ["Client 1", "Client 3"]},
+        }
+        self.assertEqual(compact_response(self.run_spec(spec))["totals"], {})
+        full = self.run_spec({**spec, "total_columns": ["value"]})
+        self.assertEqual([column["is_summable"] for column in full["columns"]], ["", True, ""])
+        for max_rows, shown in ((None, 6), (2, 2), (0, 0)):
+            compact = compact_response(full, max_rows=max_rows)
+            self.assertEqual(len(compact["rows"]), shown)
+            self.assertEqual(compact["row_count"], 6)
+            self.assertEqual(compact["totals"], {"value": "1200.00"})
+        nothing = {**spec, "total_columns": ["value"], "filters": {"value__gt": 10**6}}
+        self.assertEqual(compact_response(self.run_spec(nothing))["totals"], {"value": "0"})
+
+    def test_list_totals_add_an_empty_cell_as_zero_and_a_value_over_a_relation(self):
+        """A client without sales has an empty value; the total is the sum of the rows shown."""
+        spec = {
+            "report_model": "tests.Client",
+            "kind": "list",
+            "columns": ["name", "simplesales__value"],
+            "total_columns": ["simplesales__value"],
+        }
+        compact = compact_response(self.run_spec(spec))
+        self.assertIn(["Client Idle", None], compact["rows"])
+        self.assertEqual(compact["totals"], {"simplesales__value": "1800.00"})
+
+    def test_list_total_errors_name_the_column(self):
+        """A total needs a numeric column of the list; an aggregate report has its own totals."""
+        spec = {"report_model": "tests.SimpleSales", "kind": "list", "columns": ["slug", "client", "value"]}
+
+        def messages(total_columns, allowed_models=ALLOWED, **extra):
+            with self.assertRaises(ValidationError) as caught:
+                self.run_spec({**spec, "total_columns": total_columns, **extra}, allowed_models=allowed_models)
+            return caught.exception.message_dict["total_columns"]
+
+        self.assertEqual(messages("value"), ["Expected a list of column names."])
+        self.assertEqual(messages(["price", 5]), ["'price' is not one of the columns.", "5 is not one of the columns."])
+        self.assertEqual(
+            messages(["slug", "client"]),
+            [f"Sum needs a numeric field; '{path}' is not numeric." for path in ("slug", "client")],
+        )
+        self.assertEqual(messages([None], columns=[5]), ["None is not one of the columns."])
+        tasks = {"report_model": "tests.Task", "columns": ["priority"], "allowed_models": ["tests.Task"]}
+        self.assertEqual(messages(["priority"], **tasks), ["'priority' holds choices, which do not add up."])
+        self.assertEqual(
+            messages(["value_sum"], kind="aggregate", columns=[VALUE_SUM]),
+            ["An 'aggregate' report totals its Sum and Count columns; total_columns is for a 'list' report."],
+        )
+
     def test_schema_lists_the_computation_before_the_titled_column(self):
         """Readers of the schema take the methods from the first object ``columns`` accepts."""
         _path, computation, titled = DYNAMIC_REPORT_SPEC_SCHEMA["properties"]["columns"]["items"]["oneOf"]
