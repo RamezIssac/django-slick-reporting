@@ -1316,7 +1316,7 @@ class ChoiceLabelsTest(BaseTestData, TestCase):
             ],
         )
         self.assertEqual({column["type"] for column in full["columns"][1:]}, {"choice"})
-        self.assertTrue(all(type(value) is str for value in full["data"]["urgent"]))
+        self.assertTrue(all(isinstance(value, str) for value in full["data"]["urgent"]))
 
     def test_stored_values_stay_for_code(self):
         """``<column>__raw`` holds the stored value of each row, also for a report without rows."""
