@@ -3,7 +3,6 @@
     "demo_proj/demo_app/management/commands/evaluate_llm.py::Command._run_checks": 17,
     "slick_reporting/dynamic_model.py::_make_field": 22,
     "slick_reporting/dynamic_model.py::get_dynamic_model": 21,
-    "slick_reporting/dynamic_report.py::_clean_spec": 85,
     "slick_reporting/forms.py::report_form_factory": 30,
     "slick_reporting/generator.py::ListViewReportGenerator._get_record_data": 31,
     "slick_reporting/generator.py::ReportGenerator.__init__": 54,
