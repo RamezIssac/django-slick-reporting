@@ -968,13 +968,7 @@ def run_dynamic_report(
         if computed > MAX_COMPUTED_COLUMNS:
             message = f"The report would compute {computed} columns, above {MAX_COMPUTED_COLUMNS}."
             raise ValidationError({"spec": ValidationError(message, code="too_large")})
-        data = generator.get_report_data()
-        response = generator.get_full_response(
-            data=data,
-            report_slug="dynamic_report",
-            chart_settings=[],
-            default_chart_title=spec.get("title") or report_model._meta.verbose_name_plural,
-        )
+        response = generator.get_full_response(report_slug="dynamic_report")
         if choice_labels:
             _show_choice_labels(generator, response)
         return response
