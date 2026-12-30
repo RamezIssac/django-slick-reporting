@@ -250,6 +250,17 @@ def _default_foreign_key_widget(f_field):
     }
 
 
+def _drop_traversed_relation_filter(fkeys_map, model, crosstab_model, group_by):
+    """Remove the filter of the relation a traversing crosstab crosses, unless the report is grouped by it."""
+    if not crosstab_model or "__" not in crosstab_model:
+        return
+    root_name = crosstab_model.split("__")[0]
+    root_field = model._meta.get_field(root_name)
+    group_fields = [group_by] if isinstance(group_by, str) else group_by or []
+    if hasattr(root_field, "attname") and root_name not in {name.split("__")[0] for name in group_fields}:
+        fkeys_map.pop(root_field.attname, None)
+
+
 def report_form_factory(
     model,
     crosstab_model=None,
@@ -266,6 +277,7 @@ def report_form_factory(
     time_series_selector_allow_empty=False,
     add_start_date=True,
     add_end_date=True,
+    group_by=None,
 ):
     """
     Create a Report Form based on the report_model passed by
@@ -283,6 +295,8 @@ def report_form_factory(
     :param excluded_fields: a list of fields to be excluded from the report form
     :param initial a dict for fields initial
     :param required a list of fields that should be marked as required
+    :param group_by: the report's group_by; a crosstab on a traversing field keeps the filter of the relation
+           it traverses only when the report is grouped by that relation.
     :return:
     """
     crosstab_field_related_name = ""
@@ -298,7 +312,17 @@ def report_form_factory(
     for excluded in excluded_fields:
         del fkeys_map[excluded]
 
+    _drop_traversed_relation_filter(fkeys_map, model, crosstab_model, group_by)
     fkeys_map = fkeys_filter_func(fkeys_map)
+
+    def _make_fk_field(name, f_field):
+        field_attrs = foreign_key_widget_func(f_field)
+        if name in required:
+            field_attrs["required"] = True
+        field_attrs["initial"] = initial.get(name, "")
+        # The column the option carries: a key to a multi-table child targets the parent link, a relation.
+        field_attrs.setdefault("to_field_name", f_field.target_field.attname)
+        return f_field.formfield(**field_attrs)
 
     fkeys_list = []
     fields = OrderedDict()
@@ -331,13 +355,7 @@ def report_form_factory(
 
     for name, f_field in fkeys_map.items():
         fkeys_list.append(name)
-        field_attrs = foreign_key_widget_func(f_field)
-        if name in required:
-            field_attrs["required"] = True
-        field_attrs["initial"] = initial.get(name, "")
-        # The column the option carries: a key to a multi-table child targets the parent link, a relation.
-        field_attrs.setdefault("to_field_name", f_field.target_field.attname)
-        fields[name] = f_field.formfield(**field_attrs)
+        fields[name] = _make_fk_field(name, f_field)
 
     if crosstab_model:
         # todo Enhance, add tests , cover cases
@@ -359,7 +377,9 @@ def report_form_factory(
 
         if "__" in crosstab_model:  # traversing field, it won't be added naturally to the form
             if crosstab_field_klass.is_relation:
-                pass
+                fields[crosstab_field_klass.attname] = _make_fk_field(
+                    crosstab_field_klass.attname, crosstab_field_klass
+                )
             else:
                 fields[crosstab_field_related_name] = forms.MultipleChoiceField(
                     choices=get_choices_form_queryset_list(

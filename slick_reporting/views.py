@@ -353,6 +353,7 @@ class ReportViewBase(ReportGeneratorAPI, UserPassesTestMixin, FormView):
             time_series_selector_allow_empty=self.time_series_selector_allow_empty,
             add_start_date=self.start_date_field_name or self.date_field,
             add_end_date=self.end_date_field_name or self.date_field,
+            group_by=self.group_by,
         )
 
     @staticmethod

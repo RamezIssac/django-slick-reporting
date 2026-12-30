@@ -443,3 +443,193 @@ class TestForeignKeyFilterField(TestCase):
         form = report_form_factory(SimpleSales2)(data={"client_id": ["Named"]})
         self.assertEqual(form.fields["client_id"].prepare_value(client), "Named")
         self.assertTrue(form.is_valid(), form.errors)
+
+
+class TestCrosstabFormForeignKeyDeduplication(TestCase):
+    """A traversing crosstab omits the traversed model foreign key filter by default (#117)."""
+
+    def test_traversing_field_crosstab_omits_root_fk_filter(self):
+        from crispy_forms.utils import render_crispy_form
+
+        Client.objects.create(name="Alice", slug="alice", notes="", sex="FEMALE")
+        form_cls = report_form_factory(SimpleSales, crosstab_model="client__sex")
+        form = form_cls(data={"sex": ["FEMALE"]})
+
+        self.assertIn("sex", form.fields)
+        self.assertNotIn("client_id", form.fields)
+        self.assertNotIn("client_id", form.foreign_keys)
+        self.assertIn("product_id", form.fields)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.get_crosstab_ids(), ["FEMALE"])
+        self.assertEqual(form.get_filters(), (None, {}))
+
+        html = render_crispy_form(form, form.get_crispy_helper())
+        self.assertIn('name="sex"', html)
+        self.assertNotIn('name="client_id"', html)
+        self.assertIn('name="product_id"', html)
+
+    def test_traversing_crosstab_tolerates_already_excluded_root_fk(self):
+        Client.objects.create(name="Bob", slug="bob", notes="", sex="MALE")
+        form_cls = report_form_factory(SimpleSales, crosstab_model="client__sex", excluded_fields=["client_id"])
+        form = form_cls()
+        self.assertIn("sex", form.fields)
+        self.assertNotIn("client_id", form.fields)
+        self.assertIn("product_id", form.fields)
+
+    def test_traversing_crosstab_allows_readding_root_fk_via_filter_func(self):
+        client = Client.objects.create(name="Carol", slug="carol", notes="", sex="FEMALE")
+        form_cls = report_form_factory(
+            SimpleSales,
+            crosstab_model="client__sex",
+            fkeys_filter_func=lambda fks: {**fks, "client_id": SimpleSales._meta.get_field("client")},
+        )
+        form = form_cls(data={"sex": ["FEMALE"], "client_id": [client.pk]})
+        self.assertIn("client_id", form.fields)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.get_crosstab_ids(), ["FEMALE"])
+        self.assertEqual(form.get_filters(), (None, {"client_id__in": [client.pk]}))
+
+    def test_direct_fk_crosstab_keeps_its_selector_field(self):
+        client = Client.objects.create(name="Dana", slug="dana", notes="", sex="FEMALE")
+        form_cls = report_form_factory(SimpleSales, crosstab_model="client")
+        form = form_cls(data={"client_id": [client.pk]})
+        self.assertIn("client_id", form.fields)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.get_crosstab_ids(), [client.pk])
+        self.assertEqual(form.get_filters(), (None, {}))
+
+    def test_non_crosstab_keeps_all_fks_unless_excluded(self):
+        form_default = report_form_factory(SimpleSales)()
+        self.assertIn("client_id", form_default.fields)
+        self.assertIn("product_id", form_default.fields)
+
+        form_excluded = report_form_factory(SimpleSales, excluded_fields=["client_id"])()
+        self.assertNotIn("client_id", form_excluded.fields)
+        self.assertIn("product_id", form_excluded.fields)
+
+    def test_traversing_fk_crosstab_adds_target_field_and_omits_root_fk(self):
+        from crispy_forms.utils import render_crispy_form
+        from .models import Agent, Contact
+
+        agent = Agent.objects.create(name="Agent 1")
+        contact = Contact.objects.create(address="1 Main St", agent=agent)
+        form_default = report_form_factory(SimpleSales, crosstab_model="client__contact")()
+        self.assertIn("contact_id", form_default.fields)
+        self.assertNotIn("client_id", form_default.fields)
+        self.assertFalse(form_default.fields["contact_id"].required)
+        self.assertEqual(form_default.fields["contact_id"].initial, "")
+
+        form_cls = report_form_factory(
+            SimpleSales,
+            crosstab_model="client__contact",
+            required=["contact_id"],
+            initial={"contact_id": [contact.pk]},
+        )
+        form = form_cls(data={"contact_id": [contact.pk]})
+        self.assertIn("contact_id", form.fields)
+        self.assertNotIn("client_id", form.fields)
+        self.assertTrue(form.fields["contact_id"].required)
+        self.assertEqual(form.fields["contact_id"].initial, [contact.pk])
+        self.assertFalse(form.fields["product_id"].required)
+        self.assertEqual(form.fields["product_id"].initial, "")
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.get_crosstab_ids(), [contact.pk])
+        self.assertEqual(form.get_filters(), (None, {}))
+
+        html = render_crispy_form(form, form.get_crispy_helper())
+        self.assertEqual(html.count('name="contact_id"'), 1)
+        self.assertNotIn('name="client_id"', html)
+
+    def test_traversing_crosstab_name_collision_with_fkeys_map(self):
+        """When a traversing crosstab shares a field name with an fkeys_map entry, the selector wins cleanly."""
+        from crispy_forms.utils import render_crispy_form
+        from .models import Agent, Contact
+
+        agent = Agent.objects.create(name="Agent 2")
+        contact = Contact.objects.create(address="2 Main St", agent=agent)
+        contact_field = Client._meta.get_field("contact")
+        form_cls = report_form_factory(
+            SimpleSales,
+            crosstab_model="client__contact",
+            fkeys_filter_func=lambda fks: {**fks, "contact_id": contact_field},
+        )
+        form = form_cls(data={"contact_id": [contact.pk]})
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.get_crosstab_ids(), [contact.pk])
+        self.assertEqual(form.get_filters(), (None, {}))
+        html = render_crispy_form(form, form.get_crispy_helper())
+        self.assertEqual(html.count('name="contact_id"'), 1)
+
+        # Scalar traversing collision with an fkeys_map entry of the same name ('sex')
+        Client.objects.create(name="Eve", slug="eve", notes="", sex="FEMALE")
+        scalar_cls = report_form_factory(
+            SimpleSales,
+            crosstab_model="client__sex",
+            fkeys_filter_func=lambda fks: {**fks, "sex": contact_field},
+        )
+        scalar_form = scalar_cls(data={"sex": ["FEMALE"]})
+        self.assertTrue(scalar_form.is_valid(), scalar_form.errors)
+        self.assertEqual(scalar_form.get_crosstab_ids(), ["FEMALE"])
+        self.assertEqual(scalar_form.get_filters(), (None, {}))
+        scalar_html = render_crispy_form(scalar_form, scalar_form.get_crispy_helper())
+        self.assertEqual(scalar_html.count('name="sex"'), 1)
+
+    def test_traversing_reverse_relation_crosstab_does_not_fail(self):
+        form_cls = report_form_factory(Client, crosstab_model="simplesales__flag")
+        form = form_cls()
+        self.assertIn("flag", form.fields)
+        self.assertIn("contact_id", form.fields)
+        self.assertEqual(list(form.foreign_keys.keys()), ["contact_id"])
+
+
+class TestCrosstabGroupedByTraversedRelation(TestCase):
+    """A crosstab on a traversing field keeps the filter of the relation the report is grouped by."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.alice = Client.objects.create(name="Alice", slug="alice", notes="", sex="FEMALE")
+        cls.carol = Client.objects.create(name="Carol", slug="carol", notes="", sex="FEMALE")
+        product = Product.objects.create(name="P1", slug="p1")
+        for client, quantity in [(cls.alice, 10), (cls.carol, 30)]:
+            SimpleSales.objects.create(doc_date=MID, client=client, product=product, quantity=quantity, price=1)
+        cls.request = RequestFactory().get("/")
+        cls.request.user = User.objects.create_superuser("owner", "owner@example.com", "x")
+
+    def test_factory_keeps_root_fk_when_grouped_by_it(self):
+        for group_by in ("client", "client__contact", ["product", "client"]):
+            form = report_form_factory(SimpleSales, crosstab_model="client__sex", group_by=group_by)()
+            self.assertIn("client_id", form.fields)
+            self.assertIn("sex", form.fields)
+
+    def test_factory_drops_root_fk_when_a_list_group_by_leaves_it_out(self):
+        """A list group_by without the traversed relation drops its filter like a single field does."""
+        form = report_form_factory(SimpleSales, crosstab_model="client__sex", group_by=["product"])()
+        self.assertNotIn("client_id", form.fields)
+        self.assertIn("product_id", form.fields)
+
+    def test_model_filter_takes_required_and_initial_by_name(self):
+        form = report_form_factory(
+            SimpleSales, crosstab_model="client__sex", required=["product_id"], initial={"product_id": [7]}
+        )()
+        self.assertTrue(form.fields["product_id"].required)
+        self.assertEqual(form.fields["product_id"].initial, [7])
+
+    def test_widget_func_receives_the_foreign_key(self):
+        """``foreign_key_widget_func`` builds each filter from the foreign key it is given."""
+        form = report_form_factory(
+            SimpleSales, foreign_key_widget_func=lambda f_field: {"required": False, "label": f"By {f_field.name}"}
+        )()
+        self.assertEqual(form.fields["client_id"].label, "By client")
+
+    def test_view_filters_rows_by_the_grouped_relation(self):
+        class SexPerClient(ReportView):
+            report_model = SimpleSales
+            date_field = "doc_date"
+            group_by = "client"
+            crosstab_field = "client__sex"
+            crosstab_columns = [ComputationField.create(Count, "id", name="count_id")]
+            columns = ["name", "__crosstab__"]
+
+        params = {"start_date": START, "end_date": END, "client_id": [self.alice.pk], "sex": ["FEMALE"]}
+        result = SexPerClient.run(self.request, params)
+        self.assertEqual(result["data"]["name"], ["Alice"])

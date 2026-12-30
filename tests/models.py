@@ -365,3 +365,21 @@ class LazyClientSale(models.Model):
     doc_date = models.DateTimeField(_("date"), db_index=True)
     client = models.ForeignKey("Client", on_delete=models.CASCADE)
     value = models.DecimalField(_("value"), max_digits=19, decimal_places=2, default=0)
+
+
+class LazyContactClient(models.Model):
+    """A client whose contact key names its model as text."""
+
+    name = models.CharField(max_length=200)
+    contact = models.ForeignKey("Contact", on_delete=models.CASCADE)
+
+    def __str__(self):
+        return self.name
+
+
+class LazyContactSale(models.Model):
+    """A sale of a ``LazyContactClient``: ``client__contact`` ends on a key that names its model as text."""
+
+    doc_date = models.DateTimeField(_("date"), db_index=True)
+    client = models.ForeignKey(LazyContactClient, on_delete=models.CASCADE)
+    value = models.DecimalField(_("value"), max_digits=19, decimal_places=2, default=0)

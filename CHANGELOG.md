@@ -21,6 +21,12 @@ All notable changes to this project will be documented in this file.
 > data and now shows the listed values only. A value the user selects still wins over the list, and
 > ``crosstab_ids_custom_filters`` still wins over both.
 
+> **Note on crosstab reports on a traversing field:** a report with ``crosstab_field = "client__sex"`` no longer has
+> the ``client_id`` filter, unless it is grouped by ``client``. A saved link with ``client_id=`` on such a report
+> shows every client, and ``run(params={"client_id": ...})`` raises "Unknown parameter". The docs section "Crosstab
+> on a Traversing Field" shows how ``fkeys_filter_func_hook`` brings the filter back. Note: remove that key in a hook
+> with ``fkeys_dict.pop("client_id", None)``, not ``del``, because the form drops it before the hook runs.
+
 ### Added
 
 - **``empty_group_row``: a row for the records without a group value.** ``empty_group_row = True`` on a ``ReportView``
@@ -220,6 +226,12 @@ All notable changes to this project will be documented in this file.
   or grouped queryset, and a field with its own ``prepare``, ``init_preparation``, ``apply_aggregation`` or
   ``get_queryset`` read their own opening balance as before. The docs section "The balance in a time series" lists
   every case.
+- **A crosstab on a traversing field shows its relation's filter once** (#117). A report with
+  ``crosstab_field = "status__description"`` showed a "Description" selector and a "Status" filter, which filtered
+  the rows before the pivot. The form now leaves the ``status_id`` filter out, unless the report is grouped by
+  ``status``.
+- **A crosstab on a traversing relation (``client__contact``) showed no results.** Its form had no selector and the
+  results request failed with ``AttributeError``. The form now shows the ``contact_id`` selector.
 - **Every word the package prints reads in Arabic and German.** The catalogues lacked "Print", "Share", "Copied!",
   the period line ("From %(start)s to %(end)s", "As of", "All time") and "Week". Highcharts showed its default value
   axis title "Values", the ApexCharts toolbar its English menu and zoom titles ("Download SVG", "Zoom In"...), and a
