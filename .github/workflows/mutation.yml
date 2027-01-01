@@ -5,9 +5,15 @@ name: Mutation testing
 on:
   pull_request:
     branches: [ "develop", "master" ]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: mutation-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   mutation:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
