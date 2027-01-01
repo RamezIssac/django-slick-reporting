@@ -6,7 +6,6 @@ from django.db.models import Count, Q, Sum
 from django.test import RequestFactory, TestCase, override_settings
 
 from django.urls import reverse
-from django.utils.timezone import now
 
 from slick_reporting.fields import ComputationField, BalanceReportField
 from slick_reporting.generator import ReportGenerator
@@ -39,7 +38,12 @@ from .models import (
 
 User = get_user_model()
 SUPER_LOGIN = dict(username="superlogin", password="password")
-year = now().year
+year = 2026
+# The dates a report without dates opens on: the whole year of the fixture, on any day the suite runs.
+FIXTURE_WINDOW = {
+    "SLICK_REPORTING_DEFAULT_START_DATE": datetime.datetime(year, 1, 1),
+    "SLICK_REPORTING_DEFAULT_END_DATE": datetime.datetime(year, 12, 31, 23, 59, 59),
+}
 
 
 def columnar_to_rows(response_data):
@@ -55,6 +59,14 @@ def columnar_to_rows(response_data):
 
 class BaseTestData:
     databases = "__all__"
+
+    @classmethod
+    def setUpClass(cls):
+        """Open the reports without dates on the fixture's year."""
+        window = override_settings(**FIXTURE_WINDOW)
+        window.enable()
+        cls.addClassCleanup(window.disable)
+        super().setUpClass()
 
     @classmethod
     def setUpTestData(cls):
@@ -907,6 +919,7 @@ class TestGroupByDate(TestCase):
         self.assertEqual(data[2]["count__id"], 2)
 
 
+@override_settings(**FIXTURE_WINDOW)
 class TestGroupByFlag(TestCase):
     databases = "__all__"
 
@@ -1074,6 +1087,8 @@ class TestDocTypeSides(TestCase):
         row = self._row([], [], columns=("__debit__", "__credit__"))
         self.assertEqual((row["__debit__"], row["__credit__"]), (137, 0))
 
+
+@override_settings(**FIXTURE_WINDOW)
 class TestDebitCreditResolve(TestCase):
     @classmethod
     def setUpTestData(cls):

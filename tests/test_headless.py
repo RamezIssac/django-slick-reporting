@@ -7,6 +7,7 @@ from django import forms
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
 from django.db.models import Max
 from django.test import RequestFactory, TestCase, override_settings
+from django.utils import timezone
 
 from slick_reporting.fields import ComputationField
 from slick_reporting.forms import BaseReportForm
@@ -247,8 +248,15 @@ class CompactResponseTest(BaseTestData, TestCase):
         self.assertEqual(compact["rows"], [["Client 1", "300"], ["Client 2", "600"], ["Client 3", "900"]])
         self.assertEqual(compact["totals"], {"__total__": "1800"})
         self.assertEqual((compact["row_count"], compact["truncated"]), (3, False))
-        self.assertEqual(compact["date_window"]["end"], datetime.date.today().isoformat())
+        self.assertEqual(compact["date_window"]["end"], f"{year}-12-31")
         json.dumps(compact)
+
+    @override_settings(SLICK_REPORTING_DEFAULT_START_DATE=None, SLICK_REPORTING_DEFAULT_END_DATE=None)
+    def test_default_window_is_this_year_up_to_today(self):
+        """Without the two settings, the window runs from 1 January to today."""
+        today = timezone.localdate()
+        window = compact_response(ClientTotals.run(self.request))["date_window"]
+        self.assertEqual((window["start"], window["end"]), (f"{today.year}-01-01", today.isoformat()))
 
     def test_totals_cover_all_rows_when_truncated(self):
         compact = compact_response(ClientTotals.run(self.request), max_rows=1)

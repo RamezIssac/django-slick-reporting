@@ -113,7 +113,7 @@ class CrosstabTests(BaseTestData, TestCase):
         )
         columns = report.get_list_display_columns()
         time_series_columns = report.get_time_series_parsed_columns()
-        expected_num_of_columns = 2 * datetime.today().month  # 2 client + 1 remainder * months since start of year
+        expected_num_of_columns = 2 * 12  # 2 clients * the months of the fixture's year
 
         self.assertEqual(len(time_series_columns), expected_num_of_columns, columns)
         data = report.get_report_data()
