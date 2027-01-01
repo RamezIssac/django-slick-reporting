@@ -1,5 +1,7 @@
 # Contributing
 
+Open a pull request as a draft and mark it ready for review when it is finished: the checks start then.
+
 ## Mutation testing
 
 Pull requests to `develop` or `master` run `.github/workflows/mutation.yml`. It runs
