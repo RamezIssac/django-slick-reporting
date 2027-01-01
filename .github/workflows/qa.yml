@@ -5,9 +5,15 @@ name: qa-gates
 on:
   pull_request:
     branches: [ "develop", "master" ]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: qa-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   qa:
+    if: ${{ !github.event.pull_request.draft }}
     uses: RamezIssac/qa-gates/.github/workflows/qa.yml@v1
     secrets: inherit
     permissions: {contents: read, pull-requests: write}
